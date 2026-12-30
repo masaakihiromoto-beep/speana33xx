@@ -561,6 +561,69 @@ jobs:
               }
           }
 
+          class SlimArrowBtnView(context: Context, private val pointRight: Boolean) : View(context) {
+              private var pressedDown = false
+              private val rect = RectF()
+              private val arrowPath = Path()
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              init {
+                  isClickable = true
+              }
+
+              override fun onTouchEvent(event: MotionEvent): Boolean {
+                  when (event.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> { pressedDown = true; invalidate() }
+                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { pressedDown = false; invalidate() }
+                  }
+                  return super.onTouchEvent(event)
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+                  val offY = if (pressedDown) 1.5f else 0f
+                  rect.set(1f, 1f + offY, w - 1f, h - 1f)
+
+                  paint.style = Paint.Style.FILL
+                  paint.shader = LinearGradient(
+                      0f, rect.top, 0f, rect.bottom,
+                      intArrayOf(0xFF292D2B.toInt(), 0xFF141716.toInt(), 0xFF0D0F0E.toInt()),
+                      floatArrayOf(0f, 0.5f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(rect, 3f, 3f, paint)
+                  paint.shader = null
+
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = 1.5f
+                  paint.color = 0xFF2E3430.toInt()
+                  canvas.drawRoundRect(rect, 3f, 3f, paint)
+
+                  // Slender elongated horizontal triangle echoing original ALPINE 3348
+                  val cx = rect.centerX()
+                  val cy = rect.centerY()
+                  val halfW = min(w * 0.24f, h * 0.58f)
+                  val halfH = min(h * 0.145f, halfW * 0.34f)
+                  arrowPath.reset()
+                  if (pointRight) {
+                      arrowPath.moveTo(cx - halfW, cy - halfH)
+                      arrowPath.lineTo(cx + halfW, cy)
+                      arrowPath.lineTo(cx - halfW, cy + halfH)
+                  } else {
+                      arrowPath.moveTo(cx + halfW, cy - halfH)
+                      arrowPath.lineTo(cx - halfW, cy)
+                      arrowPath.lineTo(cx + halfW, cy + halfH)
+                  }
+                  arrowPath.close()
+
+                  paint.style = Paint.Style.FILL
+                  paint.color = 0xEFEBE0C8.toInt()
+                  canvas.drawPath(arrowPath, paint)
+              }
+          }
+
           class MainActivity : AppCompatActivity() {
 
               enum class SourceMode { INT, MIC, DEMO }
@@ -584,12 +647,12 @@ jobs:
               private lateinit var boltIcon: ChargingBoltIconView
               private lateinit var audioManager: AudioManager
 
-              private lateinit var btnDlyMinus: Button
-              private lateinit var btnDlyPlus: Button
+              private lateinit var btnDlyMinus: SlimArrowBtnView
+              private lateinit var btnDlyPlus: SlimArrowBtnView
               private lateinit var tvDly: TextView
               private lateinit var btnSpd: Button
-              private lateinit var btnGainMinus: Button
-              private lateinit var btnGainPlus: Button
+              private lateinit var btnGainMinus: SlimArrowBtnView
+              private lateinit var btnGainPlus: SlimArrowBtnView
               private lateinit var tvGain: TextView
               private lateinit var btnFft: Button
               private lateinit var btnFps: Button
@@ -1040,16 +1103,22 @@ jobs:
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
                   }
-                  btnDlyMinus = makeRockerBtn("◀") {
-                      speanaView.delayMs = (speanaView.delayMs - 25).coerceIn(0, 600)
-                      prefs.edit().putInt("delay_ms", speanaView.delayMs).apply()
-                      updateUI()
+                  btnDlyMinus = SlimArrowBtnView(this, false).apply {
+                      contentDescription = "DELAY 減少"
+                      setOnClickListener {
+                          speanaView.delayMs = (speanaView.delayMs - 25).coerceIn(0, 600)
+                          prefs.edit().putInt("delay_ms", speanaView.delayMs).apply()
+                          updateUI()
+                      }
                   }
                   tvDly = makeReadout()
-                  btnDlyPlus = makeRockerBtn("▶") {
-                      speanaView.delayMs = (speanaView.delayMs + 25).coerceIn(0, 600)
-                      prefs.edit().putInt("delay_ms", speanaView.delayMs).apply()
-                      updateUI()
+                  btnDlyPlus = SlimArrowBtnView(this, true).apply {
+                      contentDescription = "DELAY 増加"
+                      setOnClickListener {
+                          speanaView.delayMs = (speanaView.delayMs + 25).coerceIn(0, 600)
+                          prefs.edit().putInt("delay_ms", speanaView.delayMs).apply()
+                          updateUI()
+                      }
                   }
                   rowDly.addView(btnDlyMinus, LinearLayout.LayoutParams(0, dp(28), 1f))
                   rowDly.addView(tvDly, LinearLayout.LayoutParams(dp(58), dp(28)))
@@ -1057,7 +1126,7 @@ jobs:
                   matte.addView(rowDly)
 
                   // Row 2: SPD
-                  btnSpd = makeRockerBtn("FAST") {
+                  btnSpd = makeRockerBtn("SPEED") {
                       speanaView.respMode = when (speanaView.respMode) {
                           VfdSpeanaView.RespMode.FAST -> VfdSpeanaView.RespMode.MID
                           VfdSpeanaView.RespMode.MID -> VfdSpeanaView.RespMode.SLOW
@@ -1066,8 +1135,13 @@ jobs:
                       prefs.edit().putString("resp_mode", speanaView.respMode.name).apply()
                       updateUI()
                   }
+                  val rowSpd = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_HORIZONTAL
+                  }
+                  rowSpd.addView(btnSpd, LinearLayout.LayoutParams(dp(72), dp(28)))
                   matte.addView(
-                      btnSpd,
+                      rowSpd,
                       LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)).apply {
                           topMargin = dp(6)
                       }
@@ -1078,18 +1152,24 @@ jobs:
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
                   }
-                  btnGainMinus = makeRockerBtn("◀") {
-                      val ng = (((speanaView.gain - 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
-                      speanaView.gain = ng
-                      prefs.edit().putFloat("gain", ng).apply()
-                      updateUI()
+                  btnGainMinus = SlimArrowBtnView(this, false).apply {
+                      contentDescription = "GAIN 減少"
+                      setOnClickListener {
+                          val ng = (((speanaView.gain - 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
+                          speanaView.gain = ng
+                          prefs.edit().putFloat("gain", ng).apply()
+                          updateUI()
+                      }
                   }
                   tvGain = makeReadout()
-                  btnGainPlus = makeRockerBtn("▶") {
-                      val ng = (((speanaView.gain + 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
-                      speanaView.gain = ng
-                      prefs.edit().putFloat("gain", ng).apply()
-                      updateUI()
+                  btnGainPlus = SlimArrowBtnView(this, true).apply {
+                      contentDescription = "GAIN 増加"
+                      setOnClickListener {
+                          val ng = (((speanaView.gain + 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
+                          speanaView.gain = ng
+                          prefs.edit().putFloat("gain", ng).apply()
+                          updateUI()
+                      }
                   }
                   rowGain.addView(btnGainMinus, LinearLayout.LayoutParams(0, dp(28), 1f))
                   rowGain.addView(tvGain, LinearLayout.LayoutParams(dp(58), dp(28)))
@@ -1357,7 +1437,7 @@ jobs:
                   return TextView(this).apply {
                       typeface = Typeface.MONOSPACE
                       setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                      setTextColor(0xEBE2ECE4.toInt())
+                      setTextColor(0xEFECE3CF.toInt())
                       gravity = Gravity.CENTER
                   }
               }
@@ -1412,6 +1492,7 @@ jobs:
 
                       tvDly.text = "DELAY"
                       btnSpd.text = "SPEED"
+                      btnSpd.setTextColor(0xEFECE3CF.toInt())
                       tvGain.text = "GAIN"
 
                       btnFft.text = "FFT $captureFftSize"

@@ -1483,7 +1483,7 @@ jobs:
                   val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                       shader = RadialGradient(
                           cx, cy, max(w * 0.56f, h * 0.95f),
-                          if (isOrange) intArrayOf(0xF5FFE2C0.toInt(), 0xEBFF5C22.toInt(), 0xC8D02A10.toInt(), 0x80801808)
+                          if (isOrange) intArrayOf(0xF5FFE2C0.toInt(), 0xEBFF5C22.toInt(), 0xC8D02A10.toInt(), 0x80801808.toInt())
                           else intArrayOf(0xF0DEFFF0.toInt(), 0xDC58E8B8.toInt(), 0xB01AA27E.toInt(), 0x750C5C46),
                           floatArrayOf(0f, 0.42f, 0.84f, 1f),
                           Shader.TileMode.CLAMP

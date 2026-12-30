@@ -844,7 +844,6 @@ jobs:
               private lateinit var speanaView: VfdSpeanaView
               private lateinit var trackView: TextView
               private lateinit var controlWing: LinearLayout
-              private lateinit var syncSub: LinearLayout
 
               private lateinit var keyPeak: AcrylicKeyView
               private lateinit var keyFps: AcrylicKeyView
@@ -862,12 +861,9 @@ jobs:
               private lateinit var btnGainMinus: SlimArrowBtnView
               private lateinit var btnGainPlus: SlimArrowBtnView
               private lateinit var tvGain: TextView
-              private lateinit var btnFft: Button
-              private lateinit var btnFps: Button
 
               private var sourceMode = SourceMode.INT
               private var wingVisible = true
-              private var syncOpen = false
               private var isCharging = false
               private var lastIntSignalTime = 0L
               private var captureFftSize = 512
@@ -1050,7 +1046,6 @@ jobs:
 
               private fun applyWingVisibility() {
                   controlWing.visibility = if (wingVisible) View.VISIBLE else View.GONE
-                  syncSub.visibility = if (syncOpen) View.VISIBLE else View.GONE
               }
 
               private fun enableImmersiveFullscreen() {
@@ -1461,33 +1456,6 @@ jobs:
                       }
                   )
 
-                  // Expandable SYNC sub-row (FFT / FPS)
-                  syncRow = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      visibility = View.GONE
-                  }
-                  btnFft = makeChipBtn("FFT 512") {
-                      captureFftSize = when (captureFftSize) {
-                          256 -> 512
-                          512 -> 1024
-                          else -> 256
-                      }
-                      prefs.edit().putInt("fft_size", captureFftSize).apply()
-                      if (hasAudioPermission() && sourceMode != SourceMode.DEMO) startActiveSource() else updateUI()
-                  }
-                  btnFps = makeChipBtn("60 FPS") {
-                      speanaView.targetFps = if (speanaView.targetFps >= 60) 30 else 60
-                      prefs.edit().putInt("target_fps", speanaView.targetFps).apply()
-                      updateUI()
-                  }
-                  syncRow.addView(btnFft, LinearLayout.LayoutParams(0, dp(24), 1f).apply { rightMargin = dp(3) })
-                  syncRow.addView(btnFps, LinearLayout.LayoutParams(0, dp(24), 1f).apply { leftMargin = dp(3) })
-                  matte.addView(
-                      syncRow,
-                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(24)).apply {
-                          topMargin = dp(6)
-                      }
-                  )
                   wing.addView(matte, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
                       bottomMargin = dp(6)
                   })
@@ -1676,10 +1644,6 @@ jobs:
                       btnSpd.setTextColor(0xEFECE3CF.toInt())
                       tvGain.text = "GAIN"
 
-                      btnFft.text = "FFT $captureFftSize"
-                      styleChip(btnFft, captureFftSize <= 512)
-                      btnFps.text = "${speanaView.targetFps} FPS"
-                      styleChip(btnFps, speanaView.targetFps >= 60)
                   }
               }
 

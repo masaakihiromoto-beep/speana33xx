@@ -130,6 +130,7 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.content.IntentFilter
+          import android.content.SharedPreferences
           import android.content.pm.PackageManager
           import android.graphics.Color
           import android.graphics.Typeface
@@ -150,28 +151,30 @@ jobs:
           import android.view.WindowInsetsController
           import android.view.WindowManager
           import android.widget.Button
-          import android.widget.FrameLayout
           import android.widget.LinearLayout
+          import android.widget.TextView
           import android.widget.Toast
           import androidx.activity.result.contract.ActivityResultContracts
           import androidx.appcompat.app.AppCompatActivity
           import androidx.core.content.ContextCompat
-          import kotlin.math.abs
           import kotlin.math.cos
           import kotlin.math.hypot
-          import kotlin.math.ln
           import kotlin.math.log10
           import kotlin.math.max
           import kotlin.math.min
           import kotlin.math.pow
+          import kotlin.math.roundToInt
           import kotlin.math.sin
 
           class MainActivity : AppCompatActivity() {
 
               enum class SourceMode { INT, MIC, DEMO }
 
+              private lateinit var prefs: SharedPreferences
               private lateinit var speanaView: VfdSpeanaView
-              private lateinit var dock: LinearLayout
+              private lateinit var bottomDockWrap: LinearLayout
+              private lateinit var tuneRow: LinearLayout
+
               private lateinit var btnInt: Button
               private lateinit var btnMic: Button
               private lateinit var btnDemo: Button
@@ -179,13 +182,29 @@ jobs:
               private lateinit var btnDual: Button
               private lateinit var btnDot: Button
               private lateinit var btnPeak: Button
+              private lateinit var btnTune: Button
               private lateinit var btnKeep: Button
+              private lateinit var btnHideBar: Button
+
+              private lateinit var btnResp: Button
+              private lateinit var btnFft: Button
+              private lateinit var btnFps: Button
+              private lateinit var btnDlyMinus: Button
+              private lateinit var btnDlyPlus: Button
+              private lateinit var btnDlyReset: Button
+              private lateinit var tvDly: TextView
+              private lateinit var btnGainMinus: Button
+              private lateinit var btnGainPlus: Button
+              private lateinit var tvGain: TextView
 
               private var sourceMode = SourceMode.INT
-              private var dockVisible = false
+              private var barVisible = true
+              private var tuneVisible = false
               private var manualKeep = false
               private var isCharging = false
               private var lastIntSignalTime = 0L
+
+              private var captureFftSize = 512 // 256 / 512 / 1024
 
               private var visualizer: Visualizer? = null
               private var audioRecord: AudioRecord? = null
@@ -223,38 +242,62 @@ jobs:
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
 
-                  val root = FrameLayout(this).apply {
+                  prefs = getSharedPreferences("speana33xx_prefs", Context.MODE_PRIVATE)
+                  barVisible = prefs.getBoolean("bar_visible", true)
+                  captureFftSize = prefs.getInt("fft_size", 512)
+                  if (captureFftSize != 256 && captureFftSize != 512 && captureFftSize != 1024) {
+                      captureFftSize = 512
+                  }
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
                       setBackgroundColor(Color.BLACK)
                   }
 
                   speanaView = VfdSpeanaView(this).apply {
+                      dispMode = when (prefs.getString("disp_mode", "SPEC")) {
+                          "DUAL" -> VfdSpeanaView.DispMode.DUAL
+                          "DOT" -> VfdSpeanaView.DispMode.DOT
+                          else -> VfdSpeanaView.DispMode.SPEC
+                      }
+                      peakHold = prefs.getBoolean("peak_hold", true)
+                      respMode = when (prefs.getString("resp_mode", "FAST")) {
+                          "MID" -> VfdSpeanaView.RespMode.MID
+                          "SLOW" -> VfdSpeanaView.RespMode.SLOW
+                          else -> VfdSpeanaView.RespMode.FAST
+                      }
+                      targetFps = prefs.getInt("target_fps", 60)
+                      delayMs = prefs.getInt("delay_ms", 0).coerceIn(0, 600)
+                      gain = prefs.getFloat("gain", 1.0f).coerceIn(0.4f, 2.4f)
+
+                      // Tap VFD area to toggle bottom button bar ON/OFF
                       setOnClickListener {
-                          dockVisible = !dockVisible
-                          dock.visibility = if (dockVisible) View.VISIBLE else View.GONE
+                          barVisible = !barVisible
+                          prefs.edit().putBoolean("bar_visible", barVisible).apply()
+                          applyBarVisibility()
                       }
                   }
+
+                  val viewLp = LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      0,
+                      1f
+                  )
+                  root.addView(speanaView, viewLp)
+
+                  bottomDockWrap = buildBottomDockPanel()
                   root.addView(
-                      speanaView,
-                      FrameLayout.LayoutParams(
-                          FrameLayout.LayoutParams.MATCH_PARENT,
-                          FrameLayout.LayoutParams.MATCH_PARENT
+                      bottomDockWrap,
+                      LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
                       )
                   )
-
-                  dock = buildControlDock()
-                  dock.visibility = View.GONE
-                  val dockLp = FrameLayout.LayoutParams(
-                      FrameLayout.LayoutParams.WRAP_CONTENT,
-                      FrameLayout.LayoutParams.WRAP_CONTENT,
-                      Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                  ).apply {
-                      bottomMargin = dp(12)
-                  }
-                  root.addView(dock, dockLp)
 
                   setContentView(root)
                   enableImmersiveFullscreen()
                   checkInitialCharging()
+                  applyBarVisibility()
                   updateDockUI()
 
                   if (hasAudioPermission()) {
@@ -285,6 +328,11 @@ jobs:
               override fun onDestroy() {
                   stopAudioSources()
                   super.onDestroy()
+              }
+
+              private fun applyBarVisibility() {
+                  bottomDockWrap.visibility = if (barVisible) View.VISIBLE else View.GONE
+                  tuneRow.visibility = if (barVisible && tuneVisible) View.VISIBLE else View.GONE
               }
 
               private fun enableImmersiveFullscreen() {
@@ -361,9 +409,9 @@ jobs:
 
               private fun startInternalVisualizer() {
                   try {
-                      val v = Visualizer(0) // Global output mix (works if OS/Android Auto routes through mix)
+                      val v = Visualizer(0)
                       val sizes = Visualizer.getCaptureSizeRange()
-                      v.captureSize = sizes[1].coerceAtMost(1024)
+                      v.captureSize = captureFftSize.coerceIn(sizes[0], sizes[1])
                       v.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
                       v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                           override fun onWaveFormDataCapture(vis: Visualizer?, waveform: ByteArray?, rate: Int) {}
@@ -433,7 +481,7 @@ jobs:
                       speanaView.setDemoMode(false, "MIC")
 
                       micThread = Thread {
-                          val fftSize = 1024
+                          val fftSize = captureFftSize.coerceIn(256, 1024)
                           val pcm = ShortArray(fftSize)
                           val re = FloatArray(fftSize)
                           val im = FloatArray(fftSize)
@@ -513,16 +561,119 @@ jobs:
                   }
               }
 
-              private fun buildControlDock(): LinearLayout {
-                  val bar = LinearLayout(this).apply {
+              private fun buildBottomDockPanel(): LinearLayout {
+                  val wrap = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(0xFF060908.toInt())
+                      setPadding(dp(8), dp(4), dp(8), dp(6))
+                  }
+
+                  // Top hairline separator simulating faceplate seam
+                  wrap.addView(View(this).apply {
+                      setBackgroundColor(0x2846E0B0)
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          dp(1)
+                      ).apply { bottomMargin = dp(5) }
+                  })
+
+                  // Expandable latency/sync tuning strip
+                  tuneRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
-                      setPadding(dp(8), dp(5), dp(8), dp(5))
-                      background = GradientDrawable().apply {
-                          setColor(0xE00A0E0D.toInt())
-                          cornerRadius = dp(3).toFloat()
-                          setStroke(dp(1), 0x4446E0B0)
+                      gravity = Gravity.CENTER
+                      visibility = View.GONE
+                      setPadding(dp(4), dp(2), dp(4), dp(6))
+                  }
+
+                  btnResp = makeBtn("SPD FAST") {
+                      speanaView.respMode = when (speanaView.respMode) {
+                          VfdSpeanaView.RespMode.FAST -> VfdSpeanaView.RespMode.MID
+                          VfdSpeanaView.RespMode.MID -> VfdSpeanaView.RespMode.SLOW
+                          VfdSpeanaView.RespMode.SLOW -> VfdSpeanaView.RespMode.FAST
                       }
+                      prefs.edit().putString("resp_mode", speanaView.respMode.name).apply()
+                      updateDockUI()
+                  }
+                  btnFft = makeBtn("FFT 512") {
+                      captureFftSize = when (captureFftSize) {
+                          256 -> 512
+                          512 -> 1024
+                          else -> 256
+                      }
+                      prefs.edit().putInt("fft_size", captureFftSize).apply()
+                      if (hasAudioPermission() && sourceMode != SourceMode.DEMO) {
+                          startActiveSource()
+                      } else {
+                          updateDockUI()
+                      }
+                  }
+                  btnFps = makeBtn("60 FPS") {
+                      speanaView.targetFps = if (speanaView.targetFps >= 60) 30 else 60
+                      prefs.edit().putInt("target_fps", speanaView.targetFps).apply()
+                      updateDockUI()
+                  }
+                  btnDlyMinus = makeBtn("-25") {
+                      speanaView.delayMs = (speanaView.delayMs - 25).coerceIn(0, 600)
+                      prefs.edit().putInt("delay_ms", speanaView.delayMs).apply()
+                      updateDockUI()
+                  }
+                  tvDly = TextView(this).apply {
+                      typeface = Typeface.MONOSPACE
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                      setTextColor(0xFFD4FFF0.toInt())
+                      gravity = Gravity.CENTER
+                      setPadding(dp(8), 0, dp(8), 0)
+                      minWidth = dp(82)
+                  }
+                  btnDlyPlus = makeBtn("+25") {
+                      speanaView.delayMs = (speanaView.delayMs + 25).coerceIn(0, 600)
+                      prefs.edit().putInt("delay_ms", speanaView.delayMs).apply()
+                      updateDockUI()
+                  }
+                  btnDlyReset = makeBtn("0ms") {
+                      speanaView.delayMs = 0
+                      prefs.edit().putInt("delay_ms", 0).apply()
+                      updateDockUI()
+                  }
+                  btnGainMinus = makeBtn("-") {
+                      val ng = (((speanaView.gain - 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
+                      speanaView.gain = ng
+                      prefs.edit().putFloat("gain", ng).apply()
+                      updateDockUI()
+                  }
+                  tvGain = TextView(this).apply {
+                      typeface = Typeface.MONOSPACE
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                      setTextColor(0xFFD4FFF0.toInt())
+                      gravity = Gravity.CENTER
+                      setPadding(dp(6), 0, dp(6), 0)
+                      minWidth = dp(64)
+                  }
+                  btnGainPlus = makeBtn("+") {
+                      val ng = (((speanaView.gain + 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
+                      speanaView.gain = ng
+                      prefs.edit().putFloat("gain", ng).apply()
+                      updateDockUI()
+                  }
+
+                  tuneRow.addView(btnResp)
+                  tuneRow.addView(btnFft)
+                  tuneRow.addView(btnFps)
+                  tuneRow.addView(makeSep())
+                  tuneRow.addView(btnGainMinus)
+                  tuneRow.addView(tvGain)
+                  tuneRow.addView(btnGainPlus)
+                  tuneRow.addView(makeSep())
+                  tuneRow.addView(btnDlyMinus)
+                  tuneRow.addView(tvDly)
+                  tuneRow.addView(btnDlyPlus)
+                  tuneRow.addView(btnDlyReset)
+                  wrap.addView(tuneRow)
+
+                  // Main angular car-audio faceplate button row
+                  val mainRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
                   }
 
                   btnInt = makeBtn("INT") {
@@ -539,18 +690,27 @@ jobs:
                   }
                   btnSpec = makeBtn("SPEC") {
                       speanaView.dispMode = VfdSpeanaView.DispMode.SPEC
+                      prefs.edit().putString("disp_mode", "SPEC").apply()
                       updateDockUI()
                   }
                   btnDual = makeBtn("DUAL") {
                       speanaView.dispMode = VfdSpeanaView.DispMode.DUAL
+                      prefs.edit().putString("disp_mode", "DUAL").apply()
                       updateDockUI()
                   }
                   btnDot = makeBtn("DOT") {
                       speanaView.dispMode = VfdSpeanaView.DispMode.DOT
+                      prefs.edit().putString("disp_mode", "DOT").apply()
                       updateDockUI()
                   }
                   btnPeak = makeBtn("PEAK") {
                       speanaView.peakHold = !speanaView.peakHold
+                      prefs.edit().putBoolean("peak_hold", speanaView.peakHold).apply()
+                      updateDockUI()
+                  }
+                  btnTune = makeBtn("SYNC") {
+                      tuneVisible = !tuneVisible
+                      applyBarVisibility()
                       updateDockUI()
                   }
                   btnKeep = makeBtn("KEEP") {
@@ -558,18 +718,27 @@ jobs:
                       applyKeepScreenOn()
                       updateDockUI()
                   }
+                  btnHideBar = makeBtn("HIDE") {
+                      barVisible = false
+                      prefs.edit().putBoolean("bar_visible", false).apply()
+                      applyBarVisibility()
+                  }
 
-                  bar.addView(btnInt)
-                  bar.addView(btnMic)
-                  bar.addView(btnDemo)
-                  bar.addView(makeSep())
-                  bar.addView(btnSpec)
-                  bar.addView(btnDual)
-                  bar.addView(btnDot)
-                  bar.addView(btnPeak)
-                  bar.addView(makeSep())
-                  bar.addView(btnKeep)
-                  return bar
+                  mainRow.addView(btnInt)
+                  mainRow.addView(btnMic)
+                  mainRow.addView(btnDemo)
+                  mainRow.addView(makeSep())
+                  mainRow.addView(btnSpec)
+                  mainRow.addView(btnDual)
+                  mainRow.addView(btnDot)
+                  mainRow.addView(btnPeak)
+                  mainRow.addView(makeSep())
+                  mainRow.addView(btnTune)
+                  mainRow.addView(btnKeep)
+                  mainRow.addView(btnHideBar)
+                  wrap.addView(mainRow)
+
+                  return wrap
               }
 
               private fun makeBtn(label: String, onClick: () -> Unit): Button {
@@ -578,14 +747,14 @@ jobs:
                       isAllCaps = false
                       typeface = Typeface.MONOSPACE
                       setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                      setPadding(dp(10), dp(4), dp(10), dp(4))
+                      setPadding(dp(11), dp(4), dp(11), dp(4))
                       minWidth = 0
                       minimumWidth = 0
-                      minHeight = dp(32)
-                      minimumHeight = dp(32)
+                      minHeight = dp(38)
+                      minimumHeight = dp(38)
                       val lp = LinearLayout.LayoutParams(
                           LinearLayout.LayoutParams.WRAP_CONTENT,
-                          dp(32)
+                          dp(38)
                       ).apply {
                           leftMargin = dp(2)
                           rightMargin = dp(2)
@@ -598,9 +767,9 @@ jobs:
               private fun makeSep(): View {
                   return View(this).apply {
                       setBackgroundColor(0x28FFFFFF)
-                      layoutParams = LinearLayout.LayoutParams(dp(1), dp(18)).apply {
-                          leftMargin = dp(5)
-                          rightMargin = dp(5)
+                      layoutParams = LinearLayout.LayoutParams(dp(1), dp(22)).apply {
+                          leftMargin = dp(6)
+                          rightMargin = dp(6)
                       }
                   }
               }
@@ -610,7 +779,7 @@ jobs:
                   b.background = GradientDrawable().apply {
                       setColor(if (active) 0x3346E0B0 else 0x12FFFFFF)
                       cornerRadius = dp(3).toFloat()
-                      setStroke(dp(1), if (active) 0xAA46E0B0.toInt() else 0x22FFFFFF)
+                      setStroke(dp(1), if (active) 0xAA46E0B0.toInt() else 0x26FFFFFF)
                   }
               }
 
@@ -623,8 +792,26 @@ jobs:
                       styleBtn(btnDual, speanaView.dispMode == VfdSpeanaView.DispMode.DUAL)
                       styleBtn(btnDot, speanaView.dispMode == VfdSpeanaView.DispMode.DOT)
                       styleBtn(btnPeak, speanaView.peakHold)
+                      styleBtn(btnTune, tuneVisible)
                       btnKeep.text = if (manualKeep) "KEEP ON" else if (isCharging) "CHG KEEP" else "KEEP"
                       styleBtn(btnKeep, manualKeep || isCharging)
+                      styleBtn(btnHideBar, false)
+
+                      btnResp.text = "SPD ${speanaView.respMode.label}"
+                      styleBtn(btnResp, speanaView.respMode == VfdSpeanaView.RespMode.FAST)
+                      btnFft.text = "FFT $captureFftSize"
+                      styleBtn(btnFft, captureFftSize <= 512)
+                      btnFps.text = "${speanaView.targetFps} FPS"
+                      styleBtn(btnFps, speanaView.targetFps >= 60)
+
+                      tvGain.text = "G ${"%.1f".format(speanaView.gain)}x"
+                      styleBtn(btnGainMinus, false)
+                      styleBtn(btnGainPlus, false)
+
+                      tvDly.text = "DLY ${speanaView.delayMs}ms"
+                      styleBtn(btnDlyMinus, false)
+                      styleBtn(btnDlyPlus, false)
+                      styleBtn(btnDlyReset, speanaView.delayMs == 0)
                   }
               }
 
@@ -667,16 +854,30 @@ jobs:
           class VfdSpeanaView(context: Context) : View(context) {
 
               enum class DispMode { SPEC, DUAL, DOT }
+              enum class RespMode(val label: String, val attack: Float, val fall: Float, val glowUpRate: Float, val glowDnRate: Float) {
+                  FAST("FAST", 42f, 3.6f, 48f, 13.0f),
+                  MID("MID", 24f, 2.3f, 28f, 8.5f),
+                  SLOW("SLOW", 13f, 1.4f, 16f, 5.2f)
+              }
 
               private val bandCount = 16
               private val labels = arrayOf("32", "50", "80", "125", "200", "315", "500", "800", "1.2k", "2k", "3.1k", "5k", "8k", "10k", "12k", "16k")
 
               var dispMode = DispMode.SPEC
               var peakHold = true
+              var respMode = RespMode.FAST
+              @Volatile var targetFps = 60
+              @Volatile var delayMs = 0
+              @Volatile var gain = 1.0f
 
               @Volatile private var demoMode = true
               @Volatile private var sourceTag = "DEMO"
               private val incomingTargets = FloatArray(bandCount)
+
+              // Timestamped ring buffer for audio/video sync delay (0..600ms)
+              private class FrameEntry(val timeMs: Long, val vals: FloatArray)
+              private val delayQueue = ArrayDeque<FrameEntry>(128)
+              private val delayedOut = FloatArray(bandCount)
 
               private val barLevels = FloatArray(bandCount)
               private val peakLevels = FloatArray(bandCount)
@@ -727,7 +928,8 @@ jobs:
                   override fun run() {
                       if (!running) return
                       invalidate()
-                      handler.postDelayed(this, 33L) // Smooth cool 30fps
+                      val interval = if (targetFps >= 60) 16L else 33L
+                      handler.postDelayed(this, interval)
                   }
               }
 
@@ -746,15 +948,52 @@ jobs:
               fun setDemoMode(enabled: Boolean, tag: String) {
                   demoMode = enabled
                   sourceTag = tag
+                  if (enabled) {
+                      synchronized(delayQueue) {
+                          delayQueue.clear()
+                      }
+                  }
               }
 
               fun pushTargets(values: FloatArray, tag: String) {
-                  synchronized(incomingTargets) {
-                      for (i in 0 until min(bandCount, values.size)) {
-                          incomingTargets[i] = values[i]
+                  val now = System.currentTimeMillis()
+                  val copy = FloatArray(bandCount)
+                  for (i in 0 until min(bandCount, values.size)) {
+                      copy[i] = values[i]
+                  }
+                  synchronized(delayQueue) {
+                      delayQueue.addLast(FrameEntry(now, copy))
+                      while (delayQueue.size > 200) {
+                          delayQueue.removeFirst()
+                      }
+                      for (i in 0 until bandCount) {
+                          incomingTargets[i] = copy[i]
                       }
                   }
                   sourceTag = tag
+              }
+
+              private fun readDelayedTargets(now: Long, out: FloatArray) {
+                  val d = delayMs
+                  synchronized(delayQueue) {
+                      if (d <= 0 || delayQueue.isEmpty()) {
+                          for (i in 0 until bandCount) out[i] = incomingTargets[i]
+                          return
+                      }
+                      val cutoff = now - d
+                      var selected: FrameEntry? = null
+                      while (delayQueue.isNotEmpty() && delayQueue.first().timeMs <= cutoff) {
+                          selected = delayQueue.removeFirst()
+                      }
+                      if (selected != null) {
+                          for (i in 0 until bandCount) {
+                              delayedOut[i] = selected.vals[i]
+                          }
+                      } else if (delayQueue.isNotEmpty()) {
+                          // Keep previous delayedOut until queue fills up
+                      }
+                      for (i in 0 until bandCount) out[i] = delayedOut[i]
+                  }
               }
 
               private fun buildSprite(w: Float, h: Float, mode: Int): Bitmap {
@@ -879,7 +1118,7 @@ jobs:
               override fun onDraw(canvas: Canvas) {
                   super.onDraw(canvas)
                   val now = System.currentTimeMillis()
-                  val dt = ((now - lastMs) / 1000f).coerceIn(0.01f, 0.08f)
+                  val dt = ((now - lastMs) / 1000f).coerceIn(0.008f, 0.08f)
                   lastMs = now
 
                   val w = width.toFloat()
@@ -890,7 +1129,7 @@ jobs:
 
                   val padX = w * 0.025f
                   val padTop = h * 0.045f
-                  val footerH = h * 0.115f
+                  val footerH = max(44f, h * 0.125f)
                   val innerW = w - padX * 2f
                   val innerH = h - padTop - footerH
                   val gapX = max(5f, w * 0.0055f)
@@ -910,25 +1149,30 @@ jobs:
                           targets[i] = (low + mid * 0.72f + hi * 0.45f).coerceIn(0.08f, 1f) * 0.78f
                       }
                   } else {
-                      synchronized(incomingTargets) {
-                          for (i in 0 until bandCount) targets[i] = incomingTargets[i]
+                      readDelayedTargets(now, targets)
+                      val g = gain
+                      if (g != 1.0f) {
+                          for (i in 0 until bandCount) {
+                              targets[i] = (targets[i] * g).coerceIn(0f, 1f)
+                          }
                       }
                   }
 
+                  val resp = respMode
                   var maxPeak = 0f
                   for (i in 0 until bandCount) {
                       if (targets[i] > barLevels[i]) {
-                          barLevels[i] += (targets[i] - barLevels[i]) * min(1f, dt * 24f)
+                          barLevels[i] += (targets[i] - barLevels[i]) * min(1f, dt * resp.attack)
                       } else {
-                          barLevels[i] = max(0f, barLevels[i] - dt * 2.2f)
+                          barLevels[i] = max(0f, barLevels[i] - dt * resp.fall)
                       }
                       if (barLevels[i] >= peakLevels[i]) {
                           peakLevels[i] = barLevels[i]
-                          peakCounters[i] = 0.48f
+                          peakCounters[i] = 0.44f
                       } else if (peakCounters[i] > 0f) {
                           peakCounters[i] -= dt
                       } else {
-                          peakLevels[i] = max(barLevels[i], peakLevels[i] - dt * 0.65f)
+                          peakLevels[i] = max(barLevels[i], peakLevels[i] - dt * 0.75f)
                       }
                       if (barLevels[i] > maxPeak) maxPeak = barLevels[i]
                   }
@@ -954,8 +1198,8 @@ jobs:
                           for (s in 0 until rowsHalf) {
                               val isPeak = peakHold && s == pk && pk >= lit
                               val on = s < lit || isPeak
-                              glowUp[i][s] = stepGlow(glowUp[i][s], on, dt)
-                              glowDn[i][s] = stepGlow(glowDn[i][s], on, dt)
+                              glowUp[i][s] = stepGlow(glowUp[i][s], on, dt, resp)
+                              glowDn[i][s] = stepGlow(glowDn[i][s], on, dt, resp)
                               val yUp = midY - centerGap / 2f - (s + 1) * segH - s * gapY
                               val yDn = midY + centerGap / 2f + s * (segH + gapY)
                               val isHot = s == rowsHalf - 1
@@ -977,7 +1221,7 @@ jobs:
                           for (s in 0 until segCount) {
                               val isPeak = peakHold && s == pk && pk >= lit
                               val on = (if (dotOnly) (s == lit - 1 && lit > 0) else (s < lit)) || isPeak
-                              glowSingle[i][s] = stepGlow(glowSingle[i][s], on, dt)
+                              glowSingle[i][s] = stepGlow(glowSingle[i][s], on, dt, resp)
                               val y = padTop + innerH - (s + 1) * segH - s * gapY
                               val isHot = s >= segCount - 2
                               blit(canvas, x, y, glowSingle[i][s], aging[i][s], flicker, isHot)
@@ -990,29 +1234,30 @@ jobs:
 
                   // Frequency axis labels
                   textPaint.color = 0xB86EFFD4.toInt()
-                  textPaint.textSize = max(14f, h * 0.029f)
+                  textPaint.textSize = max(13f, min(26f, h * 0.032f))
                   val labelY = padTop + innerH + footerH * 0.40f
                   for (i in 0 until bandCount) {
                       val cx = padX + i * (barW + gapX) + barW / 2f
                       canvas.drawText(labels[i], cx, labelY, textPaint)
                   }
 
-                  // Footer: 33XX & live status
+                  // Footer: 33XX & live status (no app name / track title)
                   val db = if (maxPeak <= 0.004f) -60f else min(0f, 20f * log10(maxPeak))
-                  brandPaint.textSize = max(16f, h * 0.032f)
-                  metaPaint.textSize = max(15f, h * 0.028f)
+                  brandPaint.textSize = max(15f, min(30f, h * 0.035f))
+                  metaPaint.textSize = max(13f, min(24f, h * 0.030f))
                   val footY = h - footerH * 0.16f
                   canvas.drawText("33XX", padX + 4f, footY, brandPaint)
+                  val dlyTag = if (delayMs > 0) " · DLY ${delayMs}ms" else ""
                   canvas.drawText(
-                      "$sourceTag · ${dispMode.name} · ${"%.1f".format(db)} dB",
+                      "$sourceTag · ${dispMode.name} · ${respMode.label}$dlyTag · ${"%.1f".format(db)} dB",
                       padX + innerW - 4f,
                       footY,
                       metaPaint
                   )
               }
 
-              private fun stepGlow(cur: Float, on: Boolean, dt: Float): Float {
-                  return if (on) min(1f, cur + dt * 28f) else max(0f, cur - dt * 8.5f)
+              private fun stepGlow(cur: Float, on: Boolean, dt: Float, resp: RespMode): Float {
+                  return if (on) min(1f, cur + dt * resp.glowUpRate) else max(0f, cur - dt * resp.glowDnRate)
               }
 
               private fun blit(c: Canvas, x: Float, y: Float, level: Float, ag: Float, fl: Float, isOrange: Boolean) {

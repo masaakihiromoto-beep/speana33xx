@@ -1,0 +1,1049 @@
+name: Build 33XX Speana APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Android Project Files
+        run: |
+          cat << 'EOF_33XX' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Speana33XX"
+          include(":app")
+          EOF_33XX
+          cat << 'EOF_33XX' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_33XX
+          cat << 'EOF_33XX' > gradle.properties
+          org.gradle.jvmargs=-Xmx1536m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          EOF_33XX
+          mkdir -p app
+          cat << 'EOF_33XX' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.speana.vfd33xx"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.speana.vfd33xx"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+          }
+          EOF_33XX
+          mkdir -p app/src/main
+          cat << 'EOF_33XX' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="33XX"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.Speana33XX">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+              </application>
+          </manifest>
+          EOF_33XX
+          mkdir -p app/src/main/res/values
+          cat << 'EOF_33XX' > app/src/main/res/values/themes.xml
+          <resources>
+              <style name="Theme.Speana33XX" parent="Theme.AppCompat.NoActionBar">
+                  <item name="android:windowBackground">#000000</item>
+                  <item name="android:statusBarColor">#000000</item>
+                  <item name="android:navigationBarColor">#000000</item>
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+              </style>
+          </resources>
+          EOF_33XX
+          mkdir -p app/src/main/java/com/speana/vfd33xx
+          cat << 'EOF_33XX' > app/src/main/java/com/speana/vfd33xx/MainActivity.kt
+          package com.speana.vfd33xx
+
+          import android.Manifest
+          import android.annotation.SuppressLint
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.media.AudioFormat
+          import android.media.AudioRecord
+          import android.media.MediaRecorder
+          import android.media.audiofx.Visualizer
+          import android.os.BatteryManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.util.TypedValue
+          import android.view.Gravity
+          import android.view.View
+          import android.view.WindowInsets
+          import android.view.WindowInsetsController
+          import android.view.WindowManager
+          import android.widget.Button
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
+          import android.widget.Toast
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.content.ContextCompat
+          import kotlin.math.abs
+          import kotlin.math.cos
+          import kotlin.math.hypot
+          import kotlin.math.ln
+          import kotlin.math.log10
+          import kotlin.math.max
+          import kotlin.math.min
+          import kotlin.math.pow
+          import kotlin.math.sin
+
+          class MainActivity : AppCompatActivity() {
+
+              enum class SourceMode { INT, MIC, DEMO }
+
+              private lateinit var speanaView: VfdSpeanaView
+              private lateinit var dock: LinearLayout
+              private lateinit var btnInt: Button
+              private lateinit var btnMic: Button
+              private lateinit var btnDemo: Button
+              private lateinit var btnSpec: Button
+              private lateinit var btnDual: Button
+              private lateinit var btnDot: Button
+              private lateinit var btnPeak: Button
+              private lateinit var btnKeep: Button
+
+              private var sourceMode = SourceMode.INT
+              private var dockVisible = false
+              private var manualKeep = false
+              private var isCharging = false
+              private var lastIntSignalTime = 0L
+
+              private var visualizer: Visualizer? = null
+              private var audioRecord: AudioRecord? = null
+              @Volatile private var micThreadRunning = false
+              private var micThread: Thread? = null
+
+              private val bandCount = 16
+              private val mainHandler = Handler(Looper.getMainLooper())
+              private val fftTargets = FloatArray(bandCount)
+
+              private val permLauncher = registerForActivityResult(
+                  ActivityResultContracts.RequestPermission()
+              ) { granted ->
+                  if (granted) {
+                      startActiveSource()
+                  } else {
+                      sourceMode = SourceMode.DEMO
+                      updateDockUI()
+                      Toast.makeText(this, "マイク/音声解析の権限が必要です（DEMO動作）", Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              private val batteryReceiver = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context?, intent: Intent?) {
+                      val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+                      val chargingNow = plugged != 0
+                      if (chargingNow != isCharging) {
+                          isCharging = chargingNow
+                          applyKeepScreenOn()
+                          updateDockUI()
+                      }
+                  }
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val root = FrameLayout(this).apply {
+                      setBackgroundColor(Color.BLACK)
+                  }
+
+                  speanaView = VfdSpeanaView(this).apply {
+                      setOnClickListener {
+                          dockVisible = !dockVisible
+                          dock.visibility = if (dockVisible) View.VISIBLE else View.GONE
+                      }
+                  }
+                  root.addView(
+                      speanaView,
+                      FrameLayout.LayoutParams(
+                          FrameLayout.LayoutParams.MATCH_PARENT,
+                          FrameLayout.LayoutParams.MATCH_PARENT
+                      )
+                  )
+
+                  dock = buildControlDock()
+                  dock.visibility = View.GONE
+                  val dockLp = FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.WRAP_CONTENT,
+                      FrameLayout.LayoutParams.WRAP_CONTENT,
+                      Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                  ).apply {
+                      bottomMargin = dp(12)
+                  }
+                  root.addView(dock, dockLp)
+
+                  setContentView(root)
+                  enableImmersiveFullscreen()
+                  checkInitialCharging()
+                  updateDockUI()
+
+                  if (hasAudioPermission()) {
+                      startActiveSource()
+                  } else {
+                      permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                  }
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  enableImmersiveFullscreen()
+                  registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                  applyKeepScreenOn()
+                  if (hasAudioPermission() && sourceMode != SourceMode.DEMO) {
+                      startActiveSource()
+                  }
+                  speanaView.startLoop()
+              }
+
+              override fun onPause() {
+                  speanaView.stopLoop()
+                  try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
+                  stopAudioSources()
+                  super.onPause()
+              }
+
+              override fun onDestroy() {
+                  stopAudioSources()
+                  super.onDestroy()
+              }
+
+              private fun enableImmersiveFullscreen() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      window.insetsController?.let { ctrl ->
+                          ctrl.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                          ctrl.systemBarsBehavior =
+                              WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                      }
+                  } else {
+                      @Suppress("DEPRECATION")
+                      window.decorView.systemUiVisibility = (
+                          View.SYSTEM_UI_FLAG_FULLSCREEN
+                              or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                              or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                              or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                              or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                              or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                          )
+                  }
+              }
+
+              private fun checkInitialCharging() {
+                  val status = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                  val plugged = status?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+                  isCharging = plugged != 0
+                  applyKeepScreenOn()
+              }
+
+              private fun applyKeepScreenOn() {
+                  if (manualKeep || isCharging) {
+                      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  } else {
+                      window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  }
+              }
+
+              private fun hasAudioPermission(): Boolean {
+                  return ContextCompat.checkSelfPermission(
+                      this,
+                      Manifest.permission.RECORD_AUDIO
+                  ) == PackageManager.PERMISSION_GRANTED
+              }
+
+              private fun stopAudioSources() {
+                  try {
+                      visualizer?.enabled = false
+                      visualizer?.release()
+                  } catch (_: Exception) {}
+                  visualizer = null
+
+                  micThreadRunning = false
+                  try {
+                      micThread?.join(200)
+                  } catch (_: Exception) {}
+                  micThread = null
+
+                  try {
+                      audioRecord?.stop()
+                      audioRecord?.release()
+                  } catch (_: Exception) {}
+                  audioRecord = null
+              }
+
+              private fun startActiveSource() {
+                  stopAudioSources()
+                  when (sourceMode) {
+                      SourceMode.INT -> startInternalVisualizer()
+                      SourceMode.MIC -> startMicCapture()
+                      SourceMode.DEMO -> speanaView.setDemoMode(true, "DEMO")
+                  }
+                  updateDockUI()
+              }
+
+              private fun startInternalVisualizer() {
+                  try {
+                      val v = Visualizer(0) // Global output mix (works if OS/Android Auto routes through mix)
+                      val sizes = Visualizer.getCaptureSizeRange()
+                      v.captureSize = sizes[1].coerceAtMost(1024)
+                      v.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
+                      v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                          override fun onWaveFormDataCapture(vis: Visualizer?, waveform: ByteArray?, rate: Int) {}
+                          override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, rate: Int) {
+                              if (fft == null || fft.size < 4) return
+                              val nBins = fft.size / 2
+                              val nyquist = (rate / 1000.0) / 2.0
+                              var sumEnergy = 0f
+
+                              for (b in 0 until bandCount) {
+                                  val fLow = 35.0 * (15000.0 / 35.0).pow(b.toDouble() / bandCount)
+                                  val fHigh = 35.0 * (15000.0 / 35.0).pow((b + 1).toDouble() / bandCount)
+                                  val iLow = max(1, ((fLow / max(1.0, nyquist)) * nBins).toInt())
+                                  val iHigh = min(nBins - 1, max(iLow + 1, ((fHigh / max(1.0, nyquist)) * nBins).toInt()))
+
+                                  var peakMag = 0f
+                                  for (i in iLow..iHigh) {
+                                      val re = fft[2 * i].toFloat()
+                                      val im = fft[2 * i + 1].toFloat()
+                                      val mag = hypot(re, im)
+                                      if (mag > peakMag) peakMag = mag
+                                  }
+                                  sumEnergy += peakMag
+                                  val dbNorm = (20.0 * log10(max(1.0, peakMag.toDouble())) / 42.0).toFloat()
+                                  val tilt = 0.78f + (b.toFloat() / (bandCount - 1)) * 0.48f
+                                  fftTargets[b] = (dbNorm * tilt).coerceIn(0f, 1f)
+                              }
+
+                              if (sumEnergy > 8f) {
+                                  lastIntSignalTime = System.currentTimeMillis()
+                              }
+                              val alive = (System.currentTimeMillis() - lastIntSignalTime) < 1500L
+                              speanaView.pushTargets(fftTargets, if (alive) "INT LIVE" else "INT ZERO")
+                          }
+                      }, Visualizer.getMaxCaptureRate(), false, true)
+                      v.enabled = true
+                      visualizer = v
+                      speanaView.setDemoMode(false, "INT WAIT")
+                  } catch (e: Exception) {
+                      speanaView.setDemoMode(true, "INT ERR → DEMO")
+                      Toast.makeText(this, "内部取得の初期化失敗: ${e.message}", Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              @SuppressLint("MissingPermission")
+              private fun startMicCapture() {
+                  val sampleRate = 44100
+                  val bufSize = max(
+                      AudioRecord.getMinBufferSize(
+                          sampleRate,
+                          AudioFormat.CHANNEL_IN_MONO,
+                          AudioFormat.ENCODING_PCM_16BIT
+                      ),
+                      2048
+                  )
+                  try {
+                      val rec = AudioRecord(
+                          MediaRecorder.AudioSource.MIC,
+                          sampleRate,
+                          AudioFormat.CHANNEL_IN_MONO,
+                          AudioFormat.ENCODING_PCM_16BIT,
+                          bufSize
+                      )
+                      audioRecord = rec
+                      rec.startRecording()
+                      micThreadRunning = true
+                      speanaView.setDemoMode(false, "MIC")
+
+                      micThread = Thread {
+                          val fftSize = 1024
+                          val pcm = ShortArray(fftSize)
+                          val re = FloatArray(fftSize)
+                          val im = FloatArray(fftSize)
+                          while (micThreadRunning) {
+                              val read = rec.read(pcm, 0, fftSize)
+                              if (read <= 0) continue
+                              for (i in 0 until fftSize) {
+                                  val w = 0.5f * (1f - cos(2.0 * Math.PI * i / (fftSize - 1)).toFloat())
+                                  re[i] = (pcm[i] / 32768f) * w
+                                  im[i] = 0f
+                              }
+                              computeFft(re, im)
+                              val nBins = fftSize / 2
+                              val nyquist = sampleRate / 2.0
+                              for (b in 0 until bandCount) {
+                                  val fLow = 80.0 * (14000.0 / 80.0).pow(b.toDouble() / bandCount)
+                                  val fHigh = 80.0 * (14000.0 / 80.0).pow((b + 1).toDouble() / bandCount)
+                                  val iLow = max(1, ((fLow / nyquist) * nBins).toInt())
+                                  val iHigh = min(nBins - 1, max(iLow + 1, ((fHigh / nyquist) * nBins).toInt()))
+                                  var peak = 0f
+                                  for (i in iLow..iHigh) {
+                                      val m = hypot(re[i], im[i])
+                                      if (m > peak) peak = m
+                                  }
+                                  val tilt = 0.85f + (b.toFloat() / (bandCount - 1)) * 0.9f
+                                  fftTargets[b] = (peak * 0.24f * tilt).coerceIn(0f, 1f)
+                              }
+                              speanaView.pushTargets(fftTargets, "MIC")
+                          }
+                      }.apply { start() }
+                  } catch (e: Exception) {
+                      speanaView.setDemoMode(true, "MIC ERR")
+                  }
+              }
+
+              // Compact iterative Cooley-Tukey FFT
+              private fun computeFft(re: FloatArray, im: FloatArray) {
+                  val n = re.size
+                  var j = 0
+                  for (i in 1 until n) {
+                      var bit = n shr 1
+                      while (j and bit != 0) {
+                          j = j xor bit
+                          bit = bit shr 1
+                      }
+                      j = j xor bit
+                      if (i < j) {
+                          val tr = re[i]; re[i] = re[j]; re[j] = tr
+                          val ti = im[i]; im[i] = im[j]; im[j] = ti
+                      }
+                  }
+                  var len = 2
+                  while (len <= n) {
+                      val ang = -2.0 * Math.PI / len
+                      val wLenR = cos(ang).toFloat()
+                      val wLenI = sin(ang).toFloat()
+                      var i = 0
+                      while (i < n) {
+                          var wR = 1f
+                          var wI = 0f
+                          for (k in 0 until len / 2) {
+                              val uR = re[i + k]
+                              val uI = im[i + k]
+                              val vR = re[i + k + len / 2] * wR - im[i + k + len / 2] * wI
+                              val vI = re[i + k + len / 2] * wI + im[i + k + len / 2] * wR
+                              re[i + k] = uR + vR
+                              im[i + k] = uI + vI
+                              re[i + k + len / 2] = uR - vR
+                              im[i + k + len / 2] = uI - vI
+                              val nextR = wR * wLenR - wI * wLenI
+                              wI = wR * wLenI + wI * wLenR
+                              wR = nextR
+                          }
+                          i += len
+                      }
+                      len = len shl 1
+                  }
+              }
+
+              private fun buildControlDock(): LinearLayout {
+                  val bar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(8), dp(5), dp(8), dp(5))
+                      background = GradientDrawable().apply {
+                          setColor(0xE00A0E0D.toInt())
+                          cornerRadius = dp(3).toFloat()
+                          setStroke(dp(1), 0x4446E0B0)
+                      }
+                  }
+
+                  btnInt = makeBtn("INT") {
+                      sourceMode = SourceMode.INT
+                      if (hasAudioPermission()) startActiveSource() else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                  }
+                  btnMic = makeBtn("MIC") {
+                      sourceMode = SourceMode.MIC
+                      if (hasAudioPermission()) startActiveSource() else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                  }
+                  btnDemo = makeBtn("DEMO") {
+                      sourceMode = SourceMode.DEMO
+                      startActiveSource()
+                  }
+                  btnSpec = makeBtn("SPEC") {
+                      speanaView.dispMode = VfdSpeanaView.DispMode.SPEC
+                      updateDockUI()
+                  }
+                  btnDual = makeBtn("DUAL") {
+                      speanaView.dispMode = VfdSpeanaView.DispMode.DUAL
+                      updateDockUI()
+                  }
+                  btnDot = makeBtn("DOT") {
+                      speanaView.dispMode = VfdSpeanaView.DispMode.DOT
+                      updateDockUI()
+                  }
+                  btnPeak = makeBtn("PEAK") {
+                      speanaView.peakHold = !speanaView.peakHold
+                      updateDockUI()
+                  }
+                  btnKeep = makeBtn("KEEP") {
+                      manualKeep = !manualKeep
+                      applyKeepScreenOn()
+                      updateDockUI()
+                  }
+
+                  bar.addView(btnInt)
+                  bar.addView(btnMic)
+                  bar.addView(btnDemo)
+                  bar.addView(makeSep())
+                  bar.addView(btnSpec)
+                  bar.addView(btnDual)
+                  bar.addView(btnDot)
+                  bar.addView(btnPeak)
+                  bar.addView(makeSep())
+                  bar.addView(btnKeep)
+                  return bar
+              }
+
+              private fun makeBtn(label: String, onClick: () -> Unit): Button {
+                  return Button(this).apply {
+                      text = label
+                      isAllCaps = false
+                      typeface = Typeface.MONOSPACE
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                      setPadding(dp(10), dp(4), dp(10), dp(4))
+                      minWidth = 0
+                      minimumWidth = 0
+                      minHeight = dp(32)
+                      minimumHeight = dp(32)
+                      val lp = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT,
+                          dp(32)
+                      ).apply {
+                          leftMargin = dp(2)
+                          rightMargin = dp(2)
+                      }
+                      layoutParams = lp
+                      setOnClickListener { onClick() }
+                  }
+              }
+
+              private fun makeSep(): View {
+                  return View(this).apply {
+                      setBackgroundColor(0x28FFFFFF)
+                      layoutParams = LinearLayout.LayoutParams(dp(1), dp(18)).apply {
+                          leftMargin = dp(5)
+                          rightMargin = dp(5)
+                      }
+                  }
+              }
+
+              private fun styleBtn(b: Button, active: Boolean) {
+                  b.setTextColor(if (active) 0xFFD4FFF0.toInt() else 0xFFC2CFD8.toInt())
+                  b.background = GradientDrawable().apply {
+                      setColor(if (active) 0x3346E0B0 else 0x12FFFFFF)
+                      cornerRadius = dp(3).toFloat()
+                      setStroke(dp(1), if (active) 0xAA46E0B0.toInt() else 0x22FFFFFF)
+                  }
+              }
+
+              private fun updateDockUI() {
+                  mainHandler.post {
+                      styleBtn(btnInt, sourceMode == SourceMode.INT)
+                      styleBtn(btnMic, sourceMode == SourceMode.MIC)
+                      styleBtn(btnDemo, sourceMode == SourceMode.DEMO)
+                      styleBtn(btnSpec, speanaView.dispMode == VfdSpeanaView.DispMode.SPEC)
+                      styleBtn(btnDual, speanaView.dispMode == VfdSpeanaView.DispMode.DUAL)
+                      styleBtn(btnDot, speanaView.dispMode == VfdSpeanaView.DispMode.DOT)
+                      styleBtn(btnPeak, speanaView.peakHold)
+                      btnKeep.text = if (manualKeep) "KEEP ON" else if (isCharging) "CHG KEEP" else "KEEP"
+                      styleBtn(btnKeep, manualKeep || isCharging)
+                  }
+              }
+
+              private fun dp(v: Int): Int {
+                  return TypedValue.applyDimension(
+                      TypedValue.COMPLEX_UNIT_DIP,
+                      v.toFloat(),
+                      resources.displayMetrics
+                  ).toInt()
+              }
+          }
+          EOF_33XX
+          mkdir -p app/src/main/java/com/speana/vfd33xx
+          cat << 'EOF_33XX' > app/src/main/java/com/speana/vfd33xx/VfdSpeanaView.kt
+          package com.speana.vfd33xx
+
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.LinearGradient
+          import android.graphics.Paint
+          import android.graphics.RadialGradient
+          import android.graphics.RectF
+          import android.graphics.Shader
+          import android.graphics.Typeface
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.View
+          import kotlin.math.exp
+          import kotlin.math.floor
+          import kotlin.math.log10
+          import kotlin.math.max
+          import kotlin.math.min
+          import kotlin.math.pow
+          import kotlin.math.roundToInt
+          import kotlin.math.sin
+          import kotlin.random.Random
+
+          class VfdSpeanaView(context: Context) : View(context) {
+
+              enum class DispMode { SPEC, DUAL, DOT }
+
+              private val bandCount = 16
+              private val labels = arrayOf("32", "50", "80", "125", "200", "315", "500", "800", "1.2k", "2k", "3.1k", "5k", "8k", "10k", "12k", "16k")
+
+              var dispMode = DispMode.SPEC
+              var peakHold = true
+
+              @Volatile private var demoMode = true
+              @Volatile private var sourceTag = "DEMO"
+              private val incomingTargets = FloatArray(bandCount)
+
+              private val barLevels = FloatArray(bandCount)
+              private val peakLevels = FloatArray(bandCount)
+              private val peakCounters = FloatArray(bandCount)
+
+              private val maxRows = 16
+              private val glowSingle = Array(bandCount) { FloatArray(maxRows) }
+              private val glowUp = Array(bandCount) { FloatArray(maxRows) }
+              private val glowDn = Array(bandCount) { FloatArray(maxRows) }
+
+              // Deterministic per-segment vintage aging variation
+              private val aging = Array(bandCount) { b ->
+                  FloatArray(maxRows) { r ->
+                      val h = sin((b + 1) * 12.9898 + (r + 1) * 78.233) * 43758.5453
+                      (0.87 + (h - floor(h)) * 0.20).toFloat()
+                  }
+              }
+
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  typeface = Typeface.MONOSPACE
+                  textAlign = Paint.Align.CENTER
+              }
+              private val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                  color = 0xB8C4D0DE.toInt()
+              }
+              private val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  typeface = Typeface.MONOSPACE
+                  textAlign = Paint.Align.RIGHT
+                  color = 0xBC60E8BC.toInt()
+              }
+              private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              private var spriteKey = ""
+              private var spriteOff: Bitmap? = null
+              private var spriteMint: Bitmap? = null
+              private var spriteOrange: Bitmap? = null
+              private var wireBmp: Bitmap? = null
+              private var spritePad = 14f
+
+              private var simPhase = 0f
+              private var lastMs = System.currentTimeMillis()
+              private val handler = Handler(Looper.getMainLooper())
+              private var running = false
+
+              private val ticker = object : Runnable {
+                  override fun run() {
+                      if (!running) return
+                      invalidate()
+                      handler.postDelayed(this, 33L) // Smooth cool 30fps
+                  }
+              }
+
+              fun startLoop() {
+                  if (running) return
+                  running = true
+                  lastMs = System.currentTimeMillis()
+                  handler.post(ticker)
+              }
+
+              fun stopLoop() {
+                  running = false
+                  handler.removeCallbacks(ticker)
+              }
+
+              fun setDemoMode(enabled: Boolean, tag: String) {
+                  demoMode = enabled
+                  sourceTag = tag
+              }
+
+              fun pushTargets(values: FloatArray, tag: String) {
+                  synchronized(incomingTargets) {
+                      for (i in 0 until min(bandCount, values.size)) {
+                          incomingTargets[i] = values[i]
+                      }
+                  }
+                  sourceTag = tag
+              }
+
+              private fun buildSprite(w: Float, h: Float, mode: Int): Bitmap {
+                  // mode: 0 = off, 1 = mint, 2 = orange
+                  val pad = if (mode == 0) 2f else spritePad
+                  val bmp = Bitmap.createBitmap(
+                      max(1, (w + pad * 2f).toInt()),
+                      max(1, (h + pad * 2f).toInt()),
+                      Bitmap.Config.ARGB_8888
+                  )
+                  val c = Canvas(bmp)
+                  val rect = RectF(pad, pad, pad + w, pad + h)
+                  val r = min(3f, h * 0.16f)
+
+                  if (mode == 0) {
+                      val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                      p.color = 0x3D142C24
+                      c.drawRoundRect(rect, r, r, p)
+                      p.style = Paint.Style.STROKE
+                      p.strokeWidth = 1f
+                      p.color = 0x0E5CB99B
+                      c.drawRoundRect(rect, r, r, p)
+                      return bmp
+                  }
+
+                  val isOrange = mode == 2
+                  val cx = rect.centerX()
+                  val cy = rect.centerY()
+
+                  // Soft phosphor halation halo
+                  val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = if (isOrange) 0x55E85824 else 0x4E2AD6A2
+                      maskFilter = android.graphics.BlurMaskFilter(12f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+                  }
+                  c.drawRoundRect(rect, r, r, glowPaint)
+
+                  // Center-hot radial phosphor body
+                  val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      shader = RadialGradient(
+                          cx, cy, max(w * 0.56f, h * 0.95f),
+                          if (isOrange) intArrayOf(0xF5FFE0BC.toInt(), 0xE0F48042.toInt(), 0xB8C4441A.toInt(), 0x7A80260C)
+                          else intArrayOf(0xF0DEFFF0.toInt(), 0xDC58E8B8.toInt(), 0xB01AA27E.toInt(), 0x750C5C46),
+                          floatArrayOf(0f, 0.42f, 0.84f, 1f),
+                          Shader.TileMode.CLAMP
+                      )
+                  }
+                  c.drawRoundRect(rect, r, r, bodyPaint)
+
+                  // Powdered ZnO:Zn phosphor speckle grain
+                  val gPaint = Paint()
+                  val rng = Random(if (isOrange) 99 else 42)
+                  var gy = pad
+                  while (gy < pad + h) {
+                      var gx = pad
+                      while (gx < pad + w) {
+                          val v = rng.nextFloat()
+                          if (v > 0.78f) {
+                              gPaint.color = Color.argb(((v - 0.78f) * 200f).toInt(), 245, 255, 245)
+                              c.drawRect(gx, gy, gx + 2f, gy + 2f, gPaint)
+                          } else if (v < 0.22f) {
+                              gPaint.color = Color.argb(((0.22f - v) * 260f).toInt(), 0, 12, 8)
+                              c.drawRect(gx, gy, gx + 2f, gy + 2f, gPaint)
+                          }
+                          gx += 2.5f
+                      }
+                      gy += 2.5f
+                  }
+
+                  // Control mesh shadow lines inside segment
+                  val mPaint = Paint().apply { color = 0x38030806 }
+                  var mx = pad + 4f
+                  while (mx < pad + w) {
+                      c.drawRect(mx, pad, mx + 1.2f, pad + h, mPaint)
+                      mx += 5f
+                  }
+
+                  // Slightly darkened coating rim
+                  val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      style = Paint.Style.STROKE
+                      strokeWidth = 2f
+                      color = 0x5E000C08
+                  }
+                  c.drawRoundRect(rect, r, r, rim)
+
+                  return bmp
+              }
+
+              private fun buildWires(w: Int, h: Int): Bitmap {
+                  val bmp = Bitmap.createBitmap(max(1, w), max(1, h), Bitmap.Config.ARGB_8888)
+                  val c = Canvas(bmp)
+                  val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                  for (i in 1..4) {
+                      val y = (h / 5f) * i
+                      p.strokeWidth = 1.6f
+                      p.shader = null
+                      p.color = 0x70000000
+                      c.drawLine(0f, y + 1f, w.toFloat(), y + 1f, p)
+
+                      p.strokeWidth = 1.0f
+                      p.shader = LinearGradient(
+                          0f, y, w.toFloat(), y,
+                          intArrayOf(0x52FF863E, 0x10FFA86C, 0x08B4DCCD, 0x10FFA86C, 0x52FF863E),
+                          floatArrayOf(0f, 0.12f, 0.5f, 0.88f, 1f),
+                          Shader.TileMode.CLAMP
+                      )
+                      c.drawLine(0f, y, w.toFloat(), y, p)
+                  }
+                  return bmp
+              }
+
+              private fun ensureSprites(barW: Float, segH: Float) {
+                  val key = "${barW.toInt()}x${segH.toInt()}_${width}x${height}"
+                  if (key == spriteKey && spriteOff != null && spriteMint != null && spriteOrange != null && wireBmp != null) return
+                  spriteKey = key
+                  spritePad = max(10f, segH * 0.6f)
+                  spriteOff = buildSprite(barW, segH, 0)
+                  spriteMint = buildSprite(barW, segH, 1)
+                  spriteOrange = buildSprite(barW, segH, 2)
+                  wireBmp = buildWires(width, height)
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  super.onDraw(canvas)
+                  val now = System.currentTimeMillis()
+                  val dt = ((now - lastMs) / 1000f).coerceIn(0.01f, 0.08f)
+                  lastMs = now
+
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+
+                  canvas.drawColor(Color.BLACK)
+
+                  val padX = w * 0.025f
+                  val padTop = h * 0.045f
+                  val footerH = h * 0.115f
+                  val innerW = w - padX * 2f
+                  val innerH = h - padTop - footerH
+                  val gapX = max(5f, w * 0.0055f)
+                  val barW = max(8f, (innerW - gapX * (bandCount - 1)) / bandCount)
+
+                  // Update targets
+                  val flicker = 0.945f + sin(now * 0.11).toFloat() * 0.025f
+                  val targets = FloatArray(bandCount)
+                  if (demoMode) {
+                      simPhase += dt * 3.3f
+                      val beat = max(0f, sin(simPhase * 2.05f)).pow(4f)
+                      for (i in 0 until bandCount) {
+                          val n = i.toFloat() / (bandCount - 1)
+                          val low = exp(-n * 2.65f) * (0.34f + 0.38f * beat)
+                          val mid = sin(simPhase * 1.9f + i * 0.65f) * 0.2f + 0.36f
+                          val hi = sin(simPhase * 4.1f - i * 1.08f) * 0.14f + 0.16f
+                          targets[i] = (low + mid * 0.72f + hi * 0.45f).coerceIn(0.08f, 1f) * 0.78f
+                      }
+                  } else {
+                      synchronized(incomingTargets) {
+                          for (i in 0 until bandCount) targets[i] = incomingTargets[i]
+                      }
+                  }
+
+                  var maxPeak = 0f
+                  for (i in 0 until bandCount) {
+                      if (targets[i] > barLevels[i]) {
+                          barLevels[i] += (targets[i] - barLevels[i]) * min(1f, dt * 24f)
+                      } else {
+                          barLevels[i] = max(0f, barLevels[i] - dt * 2.2f)
+                      }
+                      if (barLevels[i] >= peakLevels[i]) {
+                          peakLevels[i] = barLevels[i]
+                          peakCounters[i] = 0.48f
+                      } else if (peakCounters[i] > 0f) {
+                          peakCounters[i] -= dt
+                      } else {
+                          peakLevels[i] = max(barLevels[i], peakLevels[i] - dt * 0.65f)
+                      }
+                      if (barLevels[i] > maxPeak) maxPeak = barLevels[i]
+                  }
+
+                  // Draw segments
+                  if (dispMode == DispMode.DUAL) {
+                      val rowsHalf = 7
+                      val centerGap = max(8f, h * 0.02f)
+                      val gapY = max(4f, h * 0.008f)
+                      val totalHalfH = (innerH - centerGap) / 2f
+                      val segH = (totalHalfH - gapY * (rowsHalf - 1)) / rowsHalf
+                      val midY = padTop + innerH / 2f
+
+                      ensureSprites(barW, segH)
+                      linePaint.color = 0x2452E0B4
+                      linePaint.strokeWidth = 2f
+                      canvas.drawLine(padX, midY, padX + innerW, midY, linePaint)
+
+                      for (i in 0 until bandCount) {
+                          val x = padX + i * (barW + gapX)
+                          val lit = max(if (demoMode) 1 else 0, (barLevels[i] * rowsHalf).roundToInt())
+                          val pk = min(rowsHalf - 1, (peakLevels[i] * rowsHalf).roundToInt() - 1)
+                          for (s in 0 until rowsHalf) {
+                              val isPeak = peakHold && s == pk && pk >= lit
+                              val on = s < lit || isPeak
+                              glowUp[i][s] = stepGlow(glowUp[i][s], on, dt)
+                              glowDn[i][s] = stepGlow(glowDn[i][s], on, dt)
+                              val yUp = midY - centerGap / 2f - (s + 1) * segH - s * gapY
+                              val yDn = midY + centerGap / 2f + s * (segH + gapY)
+                              val isHot = s == rowsHalf - 1
+                              blit(canvas, x, yUp, glowUp[i][s], aging[i][s], flicker, isHot)
+                              blit(canvas, x, yDn, glowDn[i][s], aging[i][s], flicker, isHot)
+                          }
+                      }
+                  } else {
+                      val segCount = 15
+                      val gapY = max(3.5f, h * 0.007f)
+                      val segH = (innerH - gapY * (segCount - 1)) / segCount
+                      val dotOnly = dispMode == DispMode.DOT
+
+                      ensureSprites(barW, segH)
+                      for (i in 0 until bandCount) {
+                          val x = padX + i * (barW + gapX)
+                          val lit = (barLevels[i] * segCount).roundToInt()
+                          val pk = min(segCount - 1, (peakLevels[i] * segCount).roundToInt() - 1)
+                          for (s in 0 until segCount) {
+                              val isPeak = peakHold && s == pk && pk >= lit
+                              val on = (if (dotOnly) (s == lit - 1 && lit > 0) else (s < lit)) || isPeak
+                              glowSingle[i][s] = stepGlow(glowSingle[i][s], on, dt)
+                              val y = padTop + innerH - (s + 1) * segH - s * gapY
+                              val isHot = s >= segCount - 2
+                              blit(canvas, x, y, glowSingle[i][s], aging[i][s], flicker, isHot)
+                          }
+                      }
+                  }
+
+                  // Filament wires over glowing phosphor
+                  wireBmp?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+
+                  // Frequency axis labels
+                  textPaint.color = 0xB86EFFD4.toInt()
+                  textPaint.textSize = max(14f, h * 0.029f)
+                  val labelY = padTop + innerH + footerH * 0.40f
+                  for (i in 0 until bandCount) {
+                      val cx = padX + i * (barW + gapX) + barW / 2f
+                      canvas.drawText(labels[i], cx, labelY, textPaint)
+                  }
+
+                  // Footer: 33XX & live status
+                  val db = if (maxPeak <= 0.004f) -60f else min(0f, 20f * log10(maxPeak))
+                  brandPaint.textSize = max(16f, h * 0.032f)
+                  metaPaint.textSize = max(15f, h * 0.028f)
+                  val footY = h - footerH * 0.16f
+                  canvas.drawText("33XX", padX + 4f, footY, brandPaint)
+                  canvas.drawText(
+                      "$sourceTag · ${dispMode.name} · ${"%.1f".format(db)} dB",
+                      padX + innerW - 4f,
+                      footY,
+                      metaPaint
+                  )
+              }
+
+              private fun stepGlow(cur: Float, on: Boolean, dt: Float): Float {
+                  return if (on) min(1f, cur + dt * 28f) else max(0f, cur - dt * 8.5f)
+              }
+
+              private fun blit(c: Canvas, x: Float, y: Float, level: Float, ag: Float, fl: Float, isOrange: Boolean) {
+                  spriteOff?.let { c.drawBitmap(it, x - 2f, y - 2f, null) }
+                  if (level <= 0.02f) return
+                  val sp = if (isOrange) spriteOrange else spriteMint
+                  if (sp != null) {
+                      paint.alpha = (level * ag * fl * 255f).toInt().coerceIn(0, 255)
+                      c.drawBitmap(sp, x - spritePad, y - spritePad, paint)
+                  }
+              }
+          }
+          EOF_33XX
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 33XX-Speana-Debug-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

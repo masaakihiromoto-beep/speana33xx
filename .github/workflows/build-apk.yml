@@ -142,6 +142,7 @@ jobs:
 
           import android.content.ComponentName
           import android.content.Context
+          import android.graphics.Bitmap
           import android.media.MediaMetadata
           import android.media.session.MediaController
           import android.media.session.MediaSessionManager
@@ -162,7 +163,8 @@ jobs:
 
                   @Volatile var currentTitle: String = ""
                   @Volatile var currentArtist: String = ""
-                  @Volatile var onTrackChanged: ((String, String) -> Unit)? = null
+                  @Volatile var currentArt: Bitmap? = null
+                  @Volatile var onTrackChanged: ((String, String, Bitmap?) -> Unit)? = null
                   @Volatile private var activeController: MediaController? = null
 
                   fun isNotificationAccessEnabled(context: Context): Boolean {
@@ -245,10 +247,11 @@ jobs:
                   val spotify = controllers?.firstOrNull { it.packageName == SPOTIFY_PKG }
                   if (spotify == null) {
                       detach()
-                      if (currentTitle.isNotEmpty() || currentArtist.isNotEmpty()) {
+                      if (currentTitle.isNotEmpty() || currentArtist.isNotEmpty() || currentArt != null) {
                           currentTitle = ""
                           currentArtist = ""
-                          onTrackChanged?.invoke("", "")
+                          currentArt = null
+                          onTrackChanged?.invoke("", "", null)
                       }
                       return
                   }
@@ -269,10 +272,27 @@ jobs:
               private fun pushMetadata(meta: MediaMetadata?) {
                   val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
                   val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty()
-                  if (title != currentTitle || artist != currentArtist) {
+                  val rawArt = try {
+                      meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                          ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                  } catch (_: Exception) {
+                      null
+                  }
+                  val scaledArt = if (rawArt != null && (rawArt.width > 160 || rawArt.height > 160)) {
+                      val scale = 160f / maxOf(rawArt.width, rawArt.height).toFloat()
+                      val tw = (rawArt.width * scale).toInt().coerceAtLeast(1)
+                      val th = (rawArt.height * scale).toInt().coerceAtLeast(1)
+                      try { Bitmap.createScaledBitmap(rawArt, tw, th, true) } catch (_: Exception) { rawArt }
+                  } else {
+                      rawArt
+                  }
+                  val artChanged = (scaledArt == null) != (currentArt == null) ||
+                      (scaledArt != null && currentArt != null && !scaledArt.sameAs(currentArt))
+                  if (title != currentTitle || artist != currentArtist || artChanged) {
                       currentTitle = title
                       currentArtist = artist
-                      onTrackChanged?.invoke(title, artist)
+                      currentArt = scaledArt
+                      onTrackChanged?.invoke(title, artist, scaledArt)
                   }
               }
           }
@@ -289,19 +309,18 @@ jobs:
           import android.content.IntentFilter
           import android.content.SharedPreferences
           import android.content.pm.PackageManager
+          import android.graphics.Bitmap
           import android.graphics.BlurMaskFilter
           import android.graphics.Canvas
           import android.graphics.Color
           import android.graphics.LinearGradient
+          import android.graphics.Outline
           import android.graphics.Paint
           import android.graphics.Path
           import android.graphics.RectF
           import android.graphics.Shader
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
-          import android.media.AudioFormat
-          import android.media.AudioRecord
-          import android.media.MediaRecorder
           import android.media.audiofx.Visualizer
           import android.os.BatteryManager
           import android.os.Build
@@ -316,9 +335,11 @@ jobs:
           import android.view.View
           import android.view.WindowInsets
           import android.view.WindowInsetsController
+          import android.view.ViewOutlineProvider
           import android.view.WindowManager
           import android.widget.Button
           import android.widget.GridLayout
+          import android.widget.ImageView
           import android.widget.LinearLayout
           import android.graphics.drawable.ClipDrawable
           import android.graphics.drawable.LayerDrawable
@@ -604,7 +625,7 @@ jobs:
               private val glyphPath = Path()
               private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
               private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                  maskFilter = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL)
+                  maskFilter = BlurMaskFilter(3.5f * context.resources.displayMetrics.density, BlurMaskFilter.Blur.NORMAL)
               }
 
               init {
@@ -675,8 +696,9 @@ jobs:
                       )
                   }
 
-                  // Refined smaller glowing ALPINE backlit lime-green glyph (matching 7519J proportion)
-                  val gh = min(h * 0.28f, 12.5f)
+                  // Refined glowing ALPINE backlit lime-green glyph scaled by screen density (7519J proportion)
+                  val d = resources.displayMetrics.density
+                  val gh = min(h * 0.34f, 15.0f * d)
                   val halfH = gh * 0.5f
 
                   glyphPath.reset()
@@ -877,18 +899,20 @@ jobs:
 
           class MainActivity : AppCompatActivity() {
 
-              enum class SourceMode { INT, MIC, DEMO }
+              enum class SourceMode { INT, DEMO }
 
               private lateinit var prefs: SharedPreferences
               private lateinit var speanaView: VfdSpeanaView
+              private lateinit var artView: ImageView
               private lateinit var trackTitleView: TextView
+              private var lastTrackArt: Bitmap? = null
               private lateinit var trackArtistView: TextView
               private var dsgOverrideActive = false
               private var lastTrackTitle = ""
               private var lastTrackArtist = ""
               private val clearDsgOverride = Runnable {
                   dsgOverrideActive = false
-                  updateTrackText(lastTrackTitle, lastTrackArtist)
+                  updateTrackText(lastTrackTitle, lastTrackArtist, lastTrackArt)
               }
               private lateinit var controlWing: LinearLayout
 
@@ -916,9 +940,6 @@ jobs:
               private var captureFftSize = 512
 
               private var visualizer: Visualizer? = null
-              private var audioRecord: AudioRecord? = null
-              @Volatile private var micThreadRunning = false
-              private var micThread: Thread? = null
 
               private val bandCount = 14
               private val mainHandler = Handler(Looper.getMainLooper())
@@ -1001,9 +1022,9 @@ jobs:
                       setBackgroundColor(Color.BLACK)
                   }
                   val trackWrap = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER
-                      setPadding(dp(14), dp(4), dp(14), dp(4))
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(8), dp(5), dp(12), dp(5))
                       background = GradientDrawable(
                           GradientDrawable.Orientation.TOP_BOTTOM,
                           intArrayOf(0xFF0A1D14.toInt(), 0xFF06130C.toInt(), 0xFF040D08.toInt())
@@ -1021,10 +1042,32 @@ jobs:
                           }
                       }
                   }
+                  artView = ImageView(this).apply {
+                      scaleType = ImageView.ScaleType.CENTER_CROP
+                      setBackgroundColor(0xFF0F241A.toInt())
+                      outlineProvider = object : ViewOutlineProvider() {
+                          override fun getOutline(view: View, outline: Outline) {
+                              outline.setRoundRect(0, 0, view.width, view.height, dp(4).toFloat())
+                          }
+                      }
+                      clipToOutline = true
+                      visibility = View.GONE
+                      setOnClickListener {
+                          if (MediaTrackService.isNotificationAccessEnabled(this@MainActivity)) {
+                              openSpotifyApp()
+                          }
+                      }
+                  }
+                  val textCol = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
                   trackTitleView = TextView(this).apply {
-                      typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-                      setTextColor(0xE8D8FAEC.toInt())
+                      typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+                      letterSpacing = 0.06f
+                      setTextColor(0xF0E0FFF2.toInt())
+                      setShadowLayer(dp(4).toFloat(), 0f, 0f, 0x7A48FF9A.toInt())
                       gravity = Gravity.CENTER
                       isSingleLine = true
                       ellipsize = TextUtils.TruncateAt.MARQUEE
@@ -1034,9 +1077,11 @@ jobs:
                       isSelected = true
                   }
                   trackArtistView = TextView(this).apply {
-                      typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                      setTextColor(0xB4B6EAD5.toInt())
+                      typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                      letterSpacing = 0.08f
+                      setTextColor(0xC8B8EED8.toInt())
+                      setShadowLayer(dp(3).toFloat(), 0f, 0f, 0x5548FF9A.toInt())
                       gravity = Gravity.CENTER
                       isSingleLine = true
                       ellipsize = TextUtils.TruncateAt.MARQUEE
@@ -1045,10 +1090,14 @@ jobs:
                       isFocusableInTouchMode = true
                       isSelected = true
                   }
-                  trackWrap.addView(trackTitleView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                  trackWrap.addView(trackArtistView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                  textCol.addView(trackTitleView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                  textCol.addView(trackArtistView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                       topMargin = dp(2)
                   })
+                  trackWrap.addView(artView, LinearLayout.LayoutParams(dp(46), dp(46)).apply {
+                      rightMargin = dp(10)
+                  })
+                  trackWrap.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                   leftCol.addView(
                       trackWrap,
                       LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(58)).apply {
@@ -1103,10 +1152,10 @@ jobs:
                   if (hasAudioPermission() && sourceMode != SourceMode.DEMO) {
                       startActiveSource()
                   }
-                  MediaTrackService.onTrackChanged = { title, artist ->
-                      mainHandler.post { updateTrackText(title, artist) }
+                  MediaTrackService.onTrackChanged = { title, artist, art ->
+                      mainHandler.post { updateTrackText(title, artist, art) }
                   }
-                  updateTrackText(MediaTrackService.currentTitle, MediaTrackService.currentArtist)
+                  updateTrackText(MediaTrackService.currentTitle, MediaTrackService.currentArtist, MediaTrackService.currentArt)
                   speanaView.startLoop()
               }
 
@@ -1199,23 +1248,12 @@ jobs:
                       visualizer?.release()
                   } catch (_: Exception) {}
                   visualizer = null
-
-                  micThreadRunning = false
-                  try { micThread?.join(200) } catch (_: Exception) {}
-                  micThread = null
-
-                  try {
-                      audioRecord?.stop()
-                      audioRecord?.release()
-                  } catch (_: Exception) {}
-                  audioRecord = null
               }
 
               private fun startActiveSource() {
                   stopAudioSources()
                   when (sourceMode) {
                       SourceMode.INT -> startInternalVisualizer()
-                      SourceMode.MIC -> startMicCapture()
                       SourceMode.DEMO -> speanaView.setDemoMode(true, "DEMO")
                   }
                   updateUI()
@@ -1267,110 +1305,6 @@ jobs:
                   } catch (e: Exception) {
                       speanaView.setDemoMode(true, "INT ERR → DEMO")
                       Toast.makeText(this, "内部取得の初期化失敗: ${e.message}", Toast.LENGTH_SHORT).show()
-                  }
-              }
-
-              @SuppressLint("MissingPermission")
-              private fun startMicCapture() {
-                  val sampleRate = 44100
-                  val bufSize = max(
-                      AudioRecord.getMinBufferSize(
-                          sampleRate,
-                          AudioFormat.CHANNEL_IN_MONO,
-                          AudioFormat.ENCODING_PCM_16BIT
-                      ),
-                      2048
-                  )
-                  try {
-                      val rec = AudioRecord(
-                          MediaRecorder.AudioSource.MIC,
-                          sampleRate,
-                          AudioFormat.CHANNEL_IN_MONO,
-                          AudioFormat.ENCODING_PCM_16BIT,
-                          bufSize
-                      )
-                      audioRecord = rec
-                      rec.startRecording()
-                      micThreadRunning = true
-                      speanaView.setDemoMode(false, "MIC")
-
-                      micThread = Thread {
-                          val fftSize = captureFftSize.coerceIn(256, 1024)
-                          val pcm = ShortArray(fftSize)
-                          val re = FloatArray(fftSize)
-                          val im = FloatArray(fftSize)
-                          while (micThreadRunning) {
-                              val read = rec.read(pcm, 0, fftSize)
-                              if (read <= 0) continue
-                              for (i in 0 until fftSize) {
-                                  val w = 0.5f * (1f - cos(2.0 * Math.PI * i / (fftSize - 1)).toFloat())
-                                  re[i] = (pcm[i] / 32768f) * w
-                                  im[i] = 0f
-                              }
-                              computeFft(re, im)
-                              val nBins = fftSize / 2
-                              val nyquist = sampleRate / 2.0
-                              for (b in 0 until bandCount) {
-                                  val fLow = 80.0 * (14000.0 / 80.0).pow(b.toDouble() / bandCount)
-                                  val fHigh = 80.0 * (14000.0 / 80.0).pow((b + 1).toDouble() / bandCount)
-                                  val iLow = max(1, ((fLow / nyquist) * nBins).toInt())
-                                  val iHigh = min(nBins - 1, max(iLow + 1, ((fHigh / nyquist) * nBins).toInt()))
-                                  var peak = 0f
-                                  for (i in iLow..iHigh) {
-                                      val m = hypot(re[i], im[i])
-                                      if (m > peak) peak = m
-                                  }
-                                  val tilt = 0.85f + (b.toFloat() / (bandCount - 1)) * 0.9f
-                                  fftTargets[b] = (peak * 0.24f * tilt).coerceIn(0f, 1f)
-                              }
-                              speanaView.pushTargets(fftTargets, "MIC")
-                          }
-                      }.apply { start() }
-                  } catch (e: Exception) {
-                      speanaView.setDemoMode(true, "MIC ERR")
-                  }
-              }
-
-              private fun computeFft(re: FloatArray, im: FloatArray) {
-                  val n = re.size
-                  var j = 0
-                  for (i in 1 until n) {
-                      var bit = n shr 1
-                      while (j and bit != 0) {
-                          j = j xor bit
-                          bit = bit shr 1
-                      }
-                      j = j xor bit
-                      if (i < j) {
-                          val tr = re[i]; re[i] = re[j]; re[j] = tr
-                          val ti = im[i]; im[i] = im[j]; im[j] = ti
-                      }
-                  }
-                  var len = 2
-                  while (len <= n) {
-                      val ang = -2.0 * Math.PI / len
-                      val wLenR = cos(ang).toFloat()
-                      val wLenI = sin(ang).toFloat()
-                      var i = 0
-                      while (i < n) {
-                          var wR = 1f
-                          var wI = 0f
-                          for (k in 0 until len / 2) {
-                              val uR = re[i + k]
-                              val uI = im[i + k]
-                              val vR = re[i + k + len / 2] * wR - im[i + k + len / 2] * wI
-                              val vI = re[i + k + len / 2] * wI + im[i + k + len / 2] * wR
-                              re[i + k] = uR + vR
-                              im[i + k] = uI + vI
-                              re[i + k + len / 2] = uR - vR
-                              im[i + k + len / 2] = uI - vI
-                              val nextR = wR * wLenR - wI * wLenI
-                              wI = wR * wLenI + wI * wLenR
-                              wR = nextR
-                          }
-                          i += len
-                      }
-                      len = len shl 1
                   }
               }
 
@@ -1731,10 +1665,22 @@ jobs:
                   mainHandler.postDelayed(clearDsgOverride, 2500L)
               }
 
-              private fun updateTrackText(title: String, artist: String) {
+              private fun updateTrackText(title: String, artist: String, art: Bitmap?) {
                   val enabled = MediaTrackService.isNotificationAccessEnabled(this)
                   lastTrackTitle = title
                   lastTrackArtist = artist
+                  lastTrackArt = art
+                  if (enabled && art != null) {
+                      artView.setImageBitmap(art)
+                      artView.visibility = View.VISIBLE
+                      trackTitleView.gravity = Gravity.START
+                      trackArtistView.gravity = Gravity.START
+                  } else {
+                      artView.setImageDrawable(null)
+                      artView.visibility = View.GONE
+                      trackTitleView.gravity = Gravity.CENTER
+                      trackArtistView.gravity = Gravity.CENTER
+                  }
                   if (!dsgOverrideActive) {
                       if (!enabled) {
                           trackTitleView.text = "Spotify曲名・操作"
@@ -1744,8 +1690,8 @@ jobs:
                       } else {
                           trackTitleView.text = title
                           trackArtistView.text = artist
-                          trackTitleView.setTextColor(0xE8D8FAEC.toInt())
-                          trackArtistView.setTextColor(0xA8B8E8D6.toInt())
+                          trackTitleView.setTextColor(0xF0E0FFF2.toInt())
+                          trackArtistView.setTextColor(0xC8B8EED8.toInt())
                       }
                       trackTitleView.isSelected = true
                       trackArtistView.isSelected = true
@@ -2102,7 +2048,8 @@ jobs:
 
                   canvas.drawColor(Color.BLACK)
 
-                  val silkH = max(62f, h * 0.105f)
+                  val d = resources.displayMetrics.density
+                  val silkH = 42f * d // Aligns with halfway height of bottom green button row (8+4+60/2 dp)
                   val vfdH = h - silkH
                   val padX = w * 0.032f
                   val padTop = max(8f, vfdH * 0.025f)
@@ -2232,11 +2179,11 @@ jobs:
 
                   // Authentic bottom silk-screen badge: [Spotify mark] Spotify 334x │ 14-BAND ELECTRONIC SPECTRUM ANALYZER
                   // + lower-right compact readout: D: S: G:
-                  val baseY = h - silkH * 0.28f
-                  val spSize = max(22f, min(38f, silkH * 0.48f))
-                  val modSize = spSize * 0.74f
-                  val specSize = spSize * 0.48f
-                  val iconR = spSize * 0.46f
+                  val spSize = 18f * d // Keep nameplate font size unchanged
+                  val baseY = vfdH + silkH * 0.5f + spSize * 0.34f
+                  val modSize = spSize * 0.76f
+                  val specSize = spSize * 0.50f
+                  val iconR = spSize * 0.48f
                   val iconCx = padX + iconR + 2f
                   val iconCy = baseY - spSize * 0.34f
 
@@ -2298,7 +2245,7 @@ jobs:
                   val maxLabelW = max(80f, (w - padX) - cursorX)
                   val rawLabelW = specPaint.measureText(labelText)
                   if (rawLabelW > maxLabelW) {
-                      specPaint.textSize = max(12f, specSize * (maxLabelW / rawLabelW))
+                      specPaint.textSize = max(7f * d, specSize * (maxLabelW / rawLabelW))
                   }
                   canvas.drawText(labelText, cursorX, baseY - spSize * 0.02f, specPaint)
               }

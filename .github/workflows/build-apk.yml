@@ -91,21 +91,29 @@ jobs:
               <application
                   android:allowBackup="true"
                   android:label="334x Spotify"
-                  android:supportsRtl="true"
                   android:theme="@style/Theme.Speana33XX">
-
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
-                      android:screenOrientation="sensorLandscape"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:screenOrientation="sensorLandscape">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
 
+                  <service
+                      android:name=".MediaTrackService"
+                      android:label="334x Track Reader"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.service.notification.NotificationListenerService" />
+                      </intent-filter>
+                  </service>
               </application>
+
           </manifest>
           EOF_334X
           mkdir -p app/src/main/res/values
@@ -119,6 +127,124 @@ jobs:
                   <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
               </style>
           </resources>
+          EOF_334X
+          mkdir -p app/src/main/java/com/speana/vfd33xx
+          cat << 'EOF_334X' > app/src/main/java/com/speana/vfd33xx/MediaTrackService.kt
+          package com.speana.vfd33xx
+
+          import android.content.ComponentName
+          import android.content.Context
+          import android.media.MediaMetadata
+          import android.media.session.MediaController
+          import android.media.session.MediaSessionManager
+          import android.media.session.PlaybackState
+          import android.provider.Settings
+          import android.service.notification.NotificationListenerService
+          import android.service.notification.StatusBarNotification
+
+          /**
+           * Local on-device MediaSession listener to display currently playing Spotify track title & artist.
+           * Zero network calls, zero Spotify API credentials required.
+           */
+          class MediaTrackService : NotificationListenerService() {
+
+              companion object {
+                  @Volatile var currentTitle: String = ""
+                  @Volatile var currentArtist: String = ""
+                  @Volatile var onTrackChanged: ((String, String) -> Unit)? = null
+
+                  fun isNotificationAccessEnabled(context: Context): Boolean {
+                      val flat = Settings.Secure.getString(
+                          context.contentResolver,
+                          "enabled_notification_listeners"
+                      ) ?: return false
+                      val cn = ComponentName(context, MediaTrackService::class.java).flattenToString()
+                      return flat.split(":").any { it.equals(cn, ignoreCase = true) }
+                  }
+              }
+
+              private var activeController: MediaController? = null
+              private var sessionManager: MediaSessionManager? = null
+
+              private val controllerCallback = object : MediaController.Callback() {
+                  override fun onMetadataChanged(metadata: MediaMetadata?) {
+                      pushMetadata(metadata)
+                  }
+                  override fun onPlaybackStateChanged(state: PlaybackState?) {
+                      refreshSessions()
+                  }
+              }
+
+              private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
+                  pickSession(list)
+              }
+
+              override fun onListenerConnected() {
+                  super.onListenerConnected()
+                  try {
+                      val sm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+                      sessionManager = sm
+                      val cn = ComponentName(this, MediaTrackService::class.java)
+                      sm.addOnActiveSessionsChangedListener(sessionsListener, cn)
+                      pickSession(sm.getActiveSessions(cn))
+                  } catch (_: Exception) {}
+              }
+
+              override fun onNotificationPosted(sbn: StatusBarNotification?) {
+                  if (sbn?.packageName == "com.spotify.music") {
+                      refreshSessions()
+                  }
+              }
+
+              override fun onDestroy() {
+                  try { activeController?.unregisterCallback(controllerCallback) } catch (_: Exception) {}
+                  try { sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
+                  super.onDestroy()
+              }
+
+              private fun refreshSessions() {
+                  try {
+                      val sm = sessionManager ?: (getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager)
+                      val cn = ComponentName(this, MediaTrackService::class.java)
+                      pickSession(sm.getActiveSessions(cn))
+                  } catch (_: Exception) {}
+              }
+
+              private fun pickSession(controllers: List<MediaController>?) {
+                  if (controllers.isNullOrEmpty()) {
+                      detach()
+                      currentTitle = ""
+                      currentArtist = ""
+                      onTrackChanged?.invoke("", "")
+                      return
+                  }
+                  val chosen = controllers.firstOrNull { it.packageName == "com.spotify.music" }
+                      ?: controllers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+                      ?: controllers.first()
+
+                  if (activeController?.sessionToken != chosen.sessionToken) {
+                      detach()
+                      activeController = chosen
+                      chosen.registerCallback(controllerCallback)
+                  }
+                  pushMetadata(chosen.metadata)
+              }
+
+              private fun detach() {
+                  try { activeController?.unregisterCallback(controllerCallback) } catch (_: Exception) {}
+                  activeController = null
+              }
+
+              private fun pushMetadata(meta: MediaMetadata?) {
+                  val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
+                  val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty()
+                  if (title != currentTitle || artist != currentArtist) {
+                      currentTitle = title
+                      currentArtist = artist
+                      onTrackChanged?.invoke(title, artist)
+                  }
+              }
+          }
           EOF_334X
           mkdir -p app/src/main/java/com/speana/vfd33xx
           cat << 'EOF_334X' > app/src/main/java/com/speana/vfd33xx/MainActivity.kt
@@ -150,6 +276,8 @@ jobs:
           import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
+          import android.provider.Settings
+          import android.text.TextUtils
           import android.util.TypedValue
           import android.view.Gravity
           import android.view.MotionEvent
@@ -323,12 +451,12 @@ jobs:
                   canvas.drawRoundRect(rect, 4f, 4f, paint)
                   paint.style = Paint.Style.FILL
 
-                  textPaint.textSize = max(14f, min(26f, h * 0.34f))
+                  textPaint.textSize = max(16f, min(28f, h * 0.33f))
                   val fm = textPaint.fontMetrics
                   val ty = h / 2f - (fm.ascent + fm.descent) / 2f
                   canvas.drawText(label, w * 0.12f, ty, textPaint)
 
-                  val ledR = max(6f, min(14f, h * 0.19f))
+                  val ledR = max(8f, min(16f, h * 0.20f))
                   val lx = w - ledR - w * 0.12f
                   val ly = h / 2f
                   if (active) {
@@ -356,6 +484,7 @@ jobs:
 
               private lateinit var prefs: SharedPreferences
               private lateinit var speanaView: VfdSpeanaView
+              private lateinit var trackView: TextView
               private lateinit var controlWing: LinearLayout
               private lateinit var syncSub: LinearLayout
 
@@ -461,8 +590,43 @@ jobs:
                       }
                   }
 
-                  root.addView(
+                  val leftCol = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.BLACK)
+                  }
+                  trackView = TextView(this).apply {
+                      typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                      setTextColor(0xDCD8FAEC.toInt())
+                      gravity = Gravity.CENTER
+                      isSingleLine = true
+                      ellipsize = TextUtils.TruncateAt.MARQUEE
+                      marqueeRepeatLimit = -1
+                      isFocusable = true
+                      isFocusableInTouchMode = true
+                      isSelected = true // Enables continuous horizontal marquee scrolling when text overflows
+                      setShadowLayer(6f, 0f, 0f, 0x5A40E0B0)
+                      setPadding(dp(18), dp(5), dp(18), dp(2))
+                      setOnClickListener {
+                          if (!MediaTrackService.isNotificationAccessEnabled(this@MainActivity)) {
+                              try {
+                                  startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                              } catch (_: Exception) {
+                                  Toast.makeText(this@MainActivity, "設定から「通知へのアクセス」を有効にしてください", Toast.LENGTH_LONG).show()
+                              }
+                          }
+                      }
+                  }
+                  leftCol.addView(
+                      trackView,
+                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                  )
+                  leftCol.addView(
                       speanaView,
+                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                  )
+                  root.addView(
+                      leftCol,
                       LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
                   )
 
@@ -493,10 +657,15 @@ jobs:
                   if (hasAudioPermission() && sourceMode != SourceMode.DEMO) {
                       startActiveSource()
                   }
+                  MediaTrackService.onTrackChanged = { title, artist ->
+                      mainHandler.post { updateTrackText(title, artist) }
+                  }
+                  updateTrackText(MediaTrackService.currentTitle, MediaTrackService.currentArtist)
                   speanaView.startLoop()
               }
 
               override fun onPause() {
+                  MediaTrackService.onTrackChanged = null
                   speanaView.stopLoop()
                   try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
                   stopAudioSources()
@@ -776,12 +945,12 @@ jobs:
                       updateUI()
                   }
                   rowDly.addView(btnDlyMinus, LinearLayout.LayoutParams(0, dp(28), 1f))
-                  rowDly.addView(tvDly, LinearLayout.LayoutParams(dp(74), dp(28)))
+                  rowDly.addView(tvDly, LinearLayout.LayoutParams(dp(58), dp(28)))
                   rowDly.addView(btnDlyPlus, LinearLayout.LayoutParams(0, dp(28), 1f))
                   matte.addView(rowDly)
 
                   // Row 2: SPD
-                  btnSpd = makeRockerBtn("SPD FAST") {
+                  btnSpd = makeRockerBtn("FAST") {
                       speanaView.respMode = when (speanaView.respMode) {
                           VfdSpeanaView.RespMode.FAST -> VfdSpeanaView.RespMode.MID
                           VfdSpeanaView.RespMode.MID -> VfdSpeanaView.RespMode.SLOW
@@ -816,7 +985,7 @@ jobs:
                       updateUI()
                   }
                   rowGain.addView(btnGainMinus, LinearLayout.LayoutParams(0, dp(28), 1f))
-                  rowGain.addView(tvGain, LinearLayout.LayoutParams(dp(74), dp(28)))
+                  rowGain.addView(tvGain, LinearLayout.LayoutParams(dp(58), dp(28)))
                   rowGain.addView(btnGainPlus, LinearLayout.LayoutParams(0, dp(28), 1f))
                   matte.addView(
                       rowGain,
@@ -853,10 +1022,10 @@ jobs:
                       }
                   )
 
-                  wing.addView(matte, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                  matte.gravity = Gravity.CENTER_VERTICAL
+                  wing.addView(matte, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
 
-                  // Flexible spacer pushes utility + acrylic grid neatly like the real 1-DIN panel
-                  wing.addView(View(this), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+                  // Tight 1-DIN stack: matte upper bay stretches subtly without awkward blank gap
 
                   // Merged 2x2 utility row (PEAK / SYNC jewel LEDs + CHG / HIDE oval matte keys)
                   val utilRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -874,12 +1043,12 @@ jobs:
                           updateUI()
                       }
                   }
-                  utilRow1.addView(btnPeak, LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(3) })
-                  utilRow1.addView(btnSync, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(3) })
+                  utilRow1.addView(btnPeak, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(3) })
+                  utilRow1.addView(btnSync, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(3) })
                   wing.addView(utilRow1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
                   val utilRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                  btnKeep = makeOvalBtn("CHG") {
+                  btnKeep = makeOvalBtn("KEEP") {
                       manualKeep = !manualKeep
                       applyKeepScreenOn()
                       updateUI()
@@ -1044,6 +1213,19 @@ jobs:
                   }
               }
 
+              private fun updateTrackText(title: String, artist: String) {
+                  val enabled = MediaTrackService.isNotificationAccessEnabled(this)
+                  val txt = when {
+                      !enabled -> "曲名表示：ここをタップして通知へのアクセスを許可"
+                      title.isNotEmpty() && artist.isNotEmpty() -> "$title  │  $artist"
+                      title.isNotEmpty() -> title
+                      else -> ""
+                  }
+                  trackView.text = txt
+                  trackView.setTextColor(if (!enabled) 0x7A9AE8CC.toInt() else 0xDCD8FAEC.toInt())
+                  trackView.isSelected = true
+              }
+
               private fun updateUI() {
                   mainHandler.post {
                       keyInt.active = sourceMode == SourceMode.INT
@@ -1056,13 +1238,13 @@ jobs:
                       btnPeak.active = speanaView.peakHold
                       btnSync.active = syncOpen
 
-                      btnKeep.text = if (manualKeep) "KEEP" else if (isCharging) "CHG" else "KEEP"
+                      btnKeep.text = "KEEP"
                       styleOval(btnKeep, manualKeep || isCharging)
                       styleOval(btnHide, false)
 
-                      tvDly.text = "DLY ${speanaView.delayMs}ms"
-                      btnSpd.text = "SPD ${speanaView.respMode.label}"
-                      tvGain.text = "G ${"%.1f".format(speanaView.gain)}x"
+                      tvDly.text = "DELAY"
+                      btnSpd.text = speanaView.respMode.label
+                      tvGain.text = "GAIN"
 
                       btnFft.text = "FFT $captureFftSize"
                       styleChip(btnFft, captureFftSize <= 512)
@@ -1301,7 +1483,7 @@ jobs:
                   val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                       shader = RadialGradient(
                           cx, cy, max(w * 0.56f, h * 0.95f),
-                          if (isOrange) intArrayOf(0xF5FFE0BC.toInt(), 0xE0F48042.toInt(), 0xB8C4441A.toInt(), 0x7A80260C)
+                          if (isOrange) intArrayOf(0xF5FFE2C0.toInt(), 0xEBFF5C22.toInt(), 0xC8D02A10.toInt(), 0x80801808)
                           else intArrayOf(0xF0DEFFF0.toInt(), 0xDC58E8B8.toInt(), 0xB01AA27E.toInt(), 0x750C5C46),
                           floatArrayOf(0f, 0.42f, 0.84f, 1f),
                           Shader.TileMode.CLAMP
@@ -1466,7 +1648,7 @@ jobs:
                               glowDn[i][s] = stepGlow(glowDn[i][s], on, dt, resp)
                               val yUp = midY - centerGap / 2f - (s + 1) * segH - s * gapY
                               val yDn = midY + centerGap / 2f + s * (segH + gapY)
-                              val isHot = s == rowsHalf - 1
+                              val isHot = isPeak || (s == rowsHalf - 1)
                               blit(canvas, x, yUp, glowUp[i][s], aging[i][s], flicker, isHot)
                               blit(canvas, x, yDn, glowDn[i][s], aging[i][s], flicker, isHot)
                           }
@@ -1487,7 +1669,7 @@ jobs:
                               val on = (if (dotOnly) (s == lit - 1 && lit > 0) else (s < lit)) || isPeak
                               glowSingle[i][s] = stepGlow(glowSingle[i][s], on, dt, resp)
                               val y = padTop + innerH - (s + 1) * segH - s * gapY
-                              val isHot = s >= segCount - 2
+                              val isHot = isPeak || (s >= segCount - 2)
                               blit(canvas, x, y, glowSingle[i][s], aging[i][s], flicker, isHot)
                           }
                       }

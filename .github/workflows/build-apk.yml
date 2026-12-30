@@ -515,53 +515,9 @@ jobs:
               }
           }
 
-          class ChargingBoltIconView(context: Context) : View(context) {
-              var charging = false
-                  set(value) {
-                      if (field != value) {
-                          field = value
-                          invalidate()
-                      }
-                  }
-              private val boltPath = Path()
-              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                  maskFilter = BlurMaskFilter(7f, BlurMaskFilter.Blur.NORMAL)
-              }
+          class SlimArrowBtnView(context: Context, private val symbol: Symbol) : View(context) {
+              enum class Symbol { LEFT, RIGHT, MINUS, PLUS }
 
-              init {
-                  setLayerType(LAYER_TYPE_SOFTWARE, null)
-              }
-
-              override fun onDraw(canvas: Canvas) {
-                  val w = width.toFloat()
-                  val h = height.toFloat()
-                  if (w <= 0f || h <= 0f) return
-                  val cx = w * 0.5f
-                  val cy = h * 0.5f
-                  val s = min(w, h) * 0.42f
-                  boltPath.reset()
-                  boltPath.moveTo(cx + s * 0.14f, cy - s * 1.02f)
-                  boltPath.lineTo(cx - s * 0.60f, cy + s * 0.08f)
-                  boltPath.lineTo(cx - s * 0.02f, cy + s * 0.08f)
-                  boltPath.lineTo(cx - s * 0.16f, cy + s * 1.02f)
-                  boltPath.lineTo(cx + s * 0.60f, cy - s * 0.12f)
-                  boltPath.lineTo(cx + s * 0.02f, cy - s * 0.12f)
-                  boltPath.close()
-
-                  paint.style = Paint.Style.FILL
-                  if (charging) {
-                      glowPaint.color = 0xAA6BF284.toInt()
-                      canvas.drawPath(boltPath, glowPaint)
-                      paint.color = 0xFF96FFAA.toInt()
-                  } else {
-                      paint.color = 0x628A9892.toInt()
-                  }
-                  canvas.drawPath(boltPath, paint)
-              }
-          }
-
-          class SlimArrowBtnView(context: Context, private val pointRight: Boolean) : View(context) {
               private var pressedDown = false
               private val rect = RectF()
               private val arrowPath = Path()
@@ -601,26 +557,282 @@ jobs:
                   paint.color = 0xFF2E3430.toInt()
                   canvas.drawRoundRect(rect, 3f, 3f, paint)
 
-                  // Slender elongated horizontal triangle echoing original ALPINE 3348
                   val cx = rect.centerX()
                   val cy = rect.centerY()
-                  val halfW = min(w * 0.24f, h * 0.58f)
-                  val halfH = min(h * 0.145f, halfW * 0.34f)
-                  arrowPath.reset()
-                  if (pointRight) {
-                      arrowPath.moveTo(cx - halfW, cy - halfH)
-                      arrowPath.lineTo(cx + halfW, cy)
-                      arrowPath.lineTo(cx - halfW, cy + halfH)
-                  } else {
-                      arrowPath.moveTo(cx + halfW, cy - halfH)
-                      arrowPath.lineTo(cx - halfW, cy)
-                      arrowPath.lineTo(cx + halfW, cy + halfH)
+                  paint.color = 0xEFEBE0C8.toInt()
+                  when (symbol) {
+                      Symbol.LEFT, Symbol.RIGHT -> {
+                          val halfW = min(w * 0.24f, h * 0.58f)
+                          val halfH = min(h * 0.145f, halfW * 0.34f)
+                          arrowPath.reset()
+                          if (symbol == Symbol.RIGHT) {
+                              arrowPath.moveTo(cx - halfW, cy - halfH)
+                              arrowPath.lineTo(cx + halfW, cy)
+                              arrowPath.lineTo(cx - halfW, cy + halfH)
+                          } else {
+                              arrowPath.moveTo(cx + halfW, cy - halfH)
+                              arrowPath.lineTo(cx - halfW, cy)
+                              arrowPath.lineTo(cx + halfW, cy + halfH)
+                          }
+                          arrowPath.close()
+                          paint.style = Paint.Style.FILL
+                          canvas.drawPath(arrowPath, paint)
+                      }
+                      Symbol.MINUS, Symbol.PLUS -> {
+                          val halfLen = min(w * 0.16f, h * 0.22f)
+                          paint.style = Paint.Style.STROKE
+                          paint.strokeWidth = max(2.2f, h * 0.068f)
+                          paint.strokeCap = Paint.Cap.SQUARE
+                          canvas.drawLine(cx - halfLen, cy, cx + halfLen, cy, paint)
+                          if (symbol == Symbol.PLUS) {
+                              canvas.drawLine(cx, cy - halfLen, cx, cy + halfLen, paint)
+                          }
+                      }
                   }
-                  arrowPath.close()
+              }
+          }
+
+          class TransportKeyView(context: Context, private val kind: Kind) : View(context) {
+              enum class Kind { PREV, NEXT, PLAY_PAUSE }
+
+              private var pressedDown = false
+              private val rect = RectF()
+              private val glyphPath = Path()
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  maskFilter = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL)
+              }
+
+              init {
+                  isClickable = true
+                  setLayerType(LAYER_TYPE_SOFTWARE, null)
+              }
+
+              override fun onTouchEvent(event: MotionEvent): Boolean {
+                  when (event.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> { pressedDown = true; invalidate() }
+                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { pressedDown = false; invalidate() }
+                  }
+                  return super.onTouchEvent(event)
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+                  val offY = if (pressedDown) 1.5f else 0f
+                  rect.set(1.5f, 1.5f + offY, w - 1.5f, h - 1.5f)
+
+                  // Dark sculpted 7519J matte transport keycap
+                  paint.style = Paint.Style.FILL
+                  paint.shader = LinearGradient(
+                      0f, rect.top, 0f, rect.bottom,
+                      intArrayOf(0xFF282C2A.toInt(), 0xFF141715.toInt(), 0xFF0A0C0B.toInt()),
+                      floatArrayOf(0f, 0.45f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(rect, 3f, 3f, paint)
+                  paint.shader = null
+
+                  // Subtle top bevel edge highlight
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = 1.5f
+                  paint.color = 0xFF333935.toInt()
+                  canvas.drawRoundRect(rect, 3f, 3f, paint)
+
+                  // Glowing ALPINE backlit lime-green glyph
+                  val cx = rect.centerX()
+                  val cy = rect.centerY()
+                  val gh = min(h * 0.34f, 16f)
+                  val halfH = gh * 0.5f
+
+                  glyphPath.reset()
+                  when (kind) {
+                      Kind.PREV -> {
+                          // Skip previous: |◄
+                          val bw = max(2.6f, gh * 0.22f)
+                          val tw = gh * 0.80f
+                          val gap = gh * 0.12f
+                          val totalW = bw + gap + tw
+                          val left = cx - totalW * 0.5f
+                          glyphPath.addRect(left, cy - halfH, left + bw, cy + halfH, Path.Direction.CW)
+                          val tx = left + bw + gap
+                          glyphPath.moveTo(tx + tw, cy - halfH)
+                          glyphPath.lineTo(tx, cy)
+                          glyphPath.lineTo(tx + tw, cy + halfH)
+                          glyphPath.close()
+                      }
+                      Kind.NEXT -> {
+                          // Skip next: ►|
+                          val bw = max(2.6f, gh * 0.22f)
+                          val tw = gh * 0.80f
+                          val gap = gh * 0.12f
+                          val totalW = bw + gap + tw
+                          val left = cx - totalW * 0.5f
+                          glyphPath.moveTo(left, cy - halfH)
+                          glyphPath.lineTo(left + tw, cy)
+                          glyphPath.lineTo(left, cy + halfH)
+                          glyphPath.close()
+                          val bx = left + tw + gap
+                          glyphPath.addRect(bx, cy - halfH, bx + bw, cy + halfH, Path.Direction.CW)
+                      }
+                      Kind.PLAY_PAUSE -> {
+                          // Play triangle (left)
+                          val tw = gh * 0.78f
+                          val pl = cx - gh * 1.15f
+                          glyphPath.moveTo(pl, cy - halfH)
+                          glyphPath.lineTo(pl + tw, cy)
+                          glyphPath.lineTo(pl, cy + halfH)
+                          glyphPath.close()
+                          // Slash bar (middle)
+                          val sx = pl + tw + gh * 0.28f
+                          val sw = max(2f, gh * 0.14f)
+                          glyphPath.moveTo(sx + gh * 0.22f, cy - halfH)
+                          glyphPath.lineTo(sx + gh * 0.22f + sw, cy - halfH)
+                          glyphPath.lineTo(sx - gh * 0.08f + sw, cy + halfH)
+                          glyphPath.lineTo(sx - gh * 0.08f, cy + halfH)
+                          glyphPath.close()
+                          // Pause bars (right)
+                          val bx1 = sx + gh * 0.42f
+                          val bw = max(2.8f, gh * 0.24f)
+                          val bg = max(2.6f, gh * 0.22f)
+                          glyphPath.addRect(bx1, cy - halfH, bx1 + bw, cy + halfH, Path.Direction.CW)
+                          glyphPath.addRect(bx1 + bw + bg, cy - halfH, bx1 + bw * 2f + bg, cy + halfH, Path.Direction.CW)
+                      }
+                  }
 
                   paint.style = Paint.Style.FILL
-                  paint.color = 0xEFEBE0C8.toInt()
-                  canvas.drawPath(arrowPath, paint)
+                  glowPaint.color = 0xAA4DFF58.toInt()
+                  canvas.drawPath(glyphPath, glowPaint)
+                  paint.color = 0xFF7BFF72.toInt()
+                  canvas.drawPath(glyphPath, paint)
+              }
+          }
+
+          class AnalogVolumeSliderView(context: Context) : View(context) {
+              var maxValue: Int = 15
+                  set(value) {
+                      field = value.coerceAtLeast(1)
+                      progress = progress.coerceIn(0, field)
+                      invalidate()
+                  }
+              var progress: Int = 10
+                  set(value) {
+                      val clamped = value.coerceIn(0, maxValue)
+                      if (field != clamped) {
+                          field = clamped
+                          invalidate()
+                      }
+                  }
+              var onVolumeChanged: ((Int) -> Unit)? = null
+
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val rect = RectF()
+
+              init {
+                  isClickable = true
+              }
+
+              private fun updateFromX(x: Float) {
+                  val pad = width * 0.08f
+                  val span = (width - pad * 2f).coerceAtLeast(1f)
+                  val frac = ((x - pad) / span).coerceIn(0f, 1f)
+                  val next = (frac * maxValue).roundToInt()
+                  if (next != progress) {
+                      progress = next
+                      onVolumeChanged?.invoke(next)
+                  }
+              }
+
+              override fun onTouchEvent(event: MotionEvent): Boolean {
+                  when (event.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> {
+                          parent?.requestDisallowInterceptTouchEvent(true)
+                          updateFromX(event.x)
+                          return true
+                      }
+                      MotionEvent.ACTION_MOVE -> {
+                          updateFromX(event.x)
+                          return true
+                      }
+                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                          parent?.requestDisallowInterceptTouchEvent(false)
+                          return true
+                      }
+                  }
+                  return super.onTouchEvent(event)
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+
+                  val pad = w * 0.08f
+                  val trackLeft = pad
+                  val trackRight = w - pad
+                  val trackW = (trackRight - trackLeft).coerceAtLeast(1f)
+                  val cy = h * 0.5f
+
+                  // Analog printed scale ticks above and below the groove (11 ticks; ends & center slightly taller)
+                  val tickCount = 10
+                  for (i in 0..tickCount) {
+                      val frac = i.toFloat() / tickCount
+                      val tx = trackLeft + trackW * frac
+                      val major = (i == 0 || i == tickCount / 2 || i == tickCount)
+                      val tickLen = if (major) h * 0.16f else h * 0.095f
+                      paint.style = Paint.Style.STROKE
+                      paint.strokeWidth = if (major) 1.6f else 1.1f
+                      paint.color = if (major) 0x8CE0D8C8.toInt() else 0x52C8C2B4.toInt()
+                      canvas.drawLine(tx, cy - h * 0.19f, tx, cy - h * 0.19f - tickLen, paint)
+                      canvas.drawLine(tx, cy + h * 0.19f, tx, cy + h * 0.19f + tickLen, paint)
+                  }
+
+                  // Recessed dark analog slider groove (no glow)
+                  val grooveH = max(4f, h * 0.14f)
+                  rect.set(trackLeft, cy - grooveH * 0.5f, trackRight, cy + grooveH * 0.5f)
+                  paint.style = Paint.Style.FILL
+                  paint.color = 0xFF060807.toInt()
+                  canvas.drawRoundRect(rect, 2f, 2f, paint)
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = 1f
+                  paint.color = 0xFF2E3330.toInt()
+                  canvas.drawRoundRect(rect, 2f, 2f, paint)
+
+                  // Subtle muted gray active track fill
+                  val frac = progress.toFloat() / maxValue.toFloat()
+                  val knobX = trackLeft + trackW * frac
+                  if (knobX > trackLeft + 1f) {
+                      rect.set(trackLeft + 1f, cy - grooveH * 0.34f, knobX, cy + grooveH * 0.34f)
+                      paint.style = Paint.Style.FILL
+                      paint.color = 0xFF4A504C.toInt()
+                      canvas.drawRect(rect, paint)
+                  }
+
+                  // Non-glowing sculpted matte analog fader knob
+                  val knobW = max(12f, h * 0.34f)
+                  val knobH = max(18f, h * 0.62f)
+                  rect.set(knobX - knobW * 0.5f, cy - knobH * 0.5f, knobX + knobW * 0.5f, cy + knobH * 0.5f)
+                  paint.style = Paint.Style.FILL
+                  paint.shader = LinearGradient(
+                      rect.left, rect.top, rect.right, rect.bottom,
+                      intArrayOf(0xFF464B48.toInt(), 0xFF2B2F2D.toInt(), 0xFF1A1D1B.toInt()),
+                      floatArrayOf(0f, 0.52f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(rect, 2.5f, 2.5f, paint)
+                  paint.shader = null
+
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = 1.2f
+                  paint.color = 0xFF5A605C.toInt()
+                  canvas.drawRoundRect(rect, 2.5f, 2.5f, paint)
+
+                  // Crisp matte ivory center index hairline on knob
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = 1.6f
+                  paint.color = 0xD8E8DFCC.toInt()
+                  canvas.drawLine(knobX, rect.top + 3.5f, knobX, rect.bottom - 3.5f, paint)
               }
           }
 
@@ -634,17 +846,13 @@ jobs:
               private lateinit var controlWing: LinearLayout
               private lateinit var syncSub: LinearLayout
 
-              private lateinit var keyInt: AcrylicKeyView
-              private lateinit var keyMic: AcrylicKeyView
-              private lateinit var keyDemo: AcrylicKeyView
+              private lateinit var keyPeak: AcrylicKeyView
+              private lateinit var keyFps: AcrylicKeyView
+              private lateinit var keyFft: AcrylicKeyView
               private lateinit var keySpec: AcrylicKeyView
               private lateinit var keyDual: AcrylicKeyView
               private lateinit var keyDot: AcrylicKeyView
-
-              private lateinit var btnPeak: JewelLedButton
-              private lateinit var btnSync: JewelLedButton
-              private lateinit var volSlider: SeekBar
-              private lateinit var boltIcon: ChargingBoltIconView
+              private lateinit var volSlider: AnalogVolumeSliderView
               private lateinit var audioManager: AudioManager
 
               private lateinit var btnDlyMinus: SlimArrowBtnView
@@ -883,7 +1091,7 @@ jobs:
                   if (!::volSlider.isInitialized || !::audioManager.isInitialized) return
                   val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                   val curV = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxV)
-                  if (volSlider.max != maxV) volSlider.max = maxV
+                  if (volSlider.maxValue != maxV) volSlider.maxValue = maxV
                   if (volSlider.progress != curV) volSlider.progress = curV
               }
 
@@ -1087,9 +1295,81 @@ jobs:
                       }
                   }
 
-                  // Upper matte rocker bay (DLY / SPD / GAIN + expandable FFT/FPS)
+                  // Top 7519J-homage dark recessed transport bar: [◄◄ | ►►]  [►/❚❚]
+                  val transportBar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(4), dp(4), dp(4), dp(4))
+                      background = GradientDrawable().apply {
+                          setColor(0xFF070908.toInt())
+                          cornerRadius = dp(3).toFloat()
+                          setStroke(dp(1), 0xFF282E2A.toInt())
+                      }
+                  }
+                  val btnPrev = TransportKeyView(this, TransportKeyView.Kind.PREV).apply {
+                      contentDescription = "前の曲"
+                      setOnClickListener { MediaTrackService.skipPrevious() }
+                  }
+                  val btnNext = TransportKeyView(this, TransportKeyView.Kind.NEXT).apply {
+                      contentDescription = "次の曲"
+                      setOnClickListener { MediaTrackService.skipNext() }
+                  }
+                  val btnPlayPause = TransportKeyView(this, TransportKeyView.Kind.PLAY_PAUSE).apply {
+                      contentDescription = "再生・一時停止"
+                      setOnClickListener { MediaTrackService.togglePlayPause() }
+                  }
+                  val divLine1 = View(this).apply { setBackgroundColor(0xFF262D28.toInt()) }
+                  val divLine2 = View(this).apply { setBackgroundColor(0xFF262D28.toInt()) }
+                  transportBar.addView(btnPrev, LinearLayout.LayoutParams(0, dp(38), 1f))
+                  transportBar.addView(divLine1, LinearLayout.LayoutParams(dp(1), dp(22)).apply {
+                      leftMargin = dp(2); rightMargin = dp(2)
+                  })
+                  transportBar.addView(btnPlayPause, LinearLayout.LayoutParams(0, dp(38), 1.25f))
+                  transportBar.addView(divLine2, LinearLayout.LayoutParams(dp(1), dp(22)).apply {
+                      leftMargin = dp(2); rightMargin = dp(2)
+                  })
+                  transportBar.addView(btnNext, LinearLayout.LayoutParams(0, dp(38), 1f))
+                  wing.addView(
+                      transportBar,
+                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                          bottomMargin = dp(6)
+                      }
+                  )
+
+                  // Volume slider (muted gray track, glowing round green thumb, no charging icon)
+                  val volWrap = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(10), 0, dp(10), 0)
+                      background = GradientDrawable().apply {
+                          shape = GradientDrawable.RECTANGLE
+                          cornerRadius = dp(15).toFloat()
+                          setColor(0xFF121513.toInt())
+                          setStroke(dp(1), 0xFF2B312E.toInt())
+                      }
+                  }
+                  val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                  val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVol)
+                  volSlider = AnalogVolumeSliderView(this).apply {
+                      maxValue = maxVol
+                      progress = curVol
+                      contentDescription = "音量スライダー"
+                      onVolumeChanged = { v ->
+                          audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)
+                      }
+                  }
+                  volWrap.addView(volSlider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34)))
+                  wing.addView(
+                      volWrap,
+                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34)).apply {
+                          bottomMargin = dp(6)
+                      }
+                  )
+
+                  // Middle matte rocker bay (DELAY / SPEED / GAIN + expandable FFT/FPS)
                   val matte = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER_VERTICAL
                       setPadding(dp(6), dp(6), dp(6), dp(6))
                       background = GradientDrawable().apply {
                           setColor(0xFF111312.toInt())
@@ -1103,7 +1383,7 @@ jobs:
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
                   }
-                  btnDlyMinus = SlimArrowBtnView(this, false).apply {
+                  btnDlyMinus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.LEFT).apply {
                       contentDescription = "DELAY 減少"
                       setOnClickListener {
                           speanaView.delayMs = (speanaView.delayMs - 25).coerceIn(0, 600)
@@ -1112,7 +1392,7 @@ jobs:
                       }
                   }
                   tvDly = makeReadout()
-                  btnDlyPlus = SlimArrowBtnView(this, true).apply {
+                  btnDlyPlus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.RIGHT).apply {
                       contentDescription = "DELAY 増加"
                       setOnClickListener {
                           speanaView.delayMs = (speanaView.delayMs + 25).coerceIn(0, 600)
@@ -1125,7 +1405,7 @@ jobs:
                   rowDly.addView(btnDlyPlus, LinearLayout.LayoutParams(0, dp(28), 1f))
                   matte.addView(rowDly)
 
-                  // Row 2: SPD
+                  // Row 2: Short centered SPEED button
                   btnSpd = makeRockerBtn("SPEED") {
                       speanaView.respMode = when (speanaView.respMode) {
                           VfdSpeanaView.RespMode.FAST -> VfdSpeanaView.RespMode.MID
@@ -1152,7 +1432,7 @@ jobs:
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
                   }
-                  btnGainMinus = SlimArrowBtnView(this, false).apply {
+                  btnGainMinus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.MINUS).apply {
                       contentDescription = "GAIN 減少"
                       setOnClickListener {
                           val ng = (((speanaView.gain - 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
@@ -1162,7 +1442,7 @@ jobs:
                       }
                   }
                   tvGain = makeReadout()
-                  btnGainPlus = SlimArrowBtnView(this, true).apply {
+                  btnGainPlus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.PLUS).apply {
                       contentDescription = "GAIN 増加"
                       setOnClickListener {
                           val ng = (((speanaView.gain + 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
@@ -1176,13 +1456,13 @@ jobs:
                   rowGain.addView(btnGainPlus, LinearLayout.LayoutParams(0, dp(28), 1f))
                   matte.addView(
                       rowGain,
-                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)).apply {
                           topMargin = dp(6)
                       }
                   )
 
-                  // Expandable FFT / FPS row when SYNC is ON
-                  syncSub = LinearLayout(this).apply {
+                  // Expandable SYNC sub-row (FFT / FPS)
+                  syncRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       visibility = View.GONE
                   }
@@ -1200,127 +1480,21 @@ jobs:
                       prefs.edit().putInt("target_fps", speanaView.targetFps).apply()
                       updateUI()
                   }
-                  syncSub.addView(btnFft, LinearLayout.LayoutParams(0, dp(24), 1f).apply { rightMargin = dp(3) })
-                  syncSub.addView(btnFps, LinearLayout.LayoutParams(0, dp(24), 1f).apply { leftMargin = dp(3) })
+                  syncRow.addView(btnFft, LinearLayout.LayoutParams(0, dp(24), 1f).apply { rightMargin = dp(3) })
+                  syncRow.addView(btnFps, LinearLayout.LayoutParams(0, dp(24), 1f).apply { leftMargin = dp(3) })
                   matte.addView(
-                      syncSub,
-                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                      syncRow,
+                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(24)).apply {
                           topMargin = dp(6)
                       }
                   )
-
-                  matte.gravity = Gravity.CENTER_VERTICAL
-                  wing.addView(matte, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
-
-                  // Tight 1-DIN stack: matte upper bay stretches subtly without awkward blank gap
-
-                  // Merged 2x2 utility row (PEAK / SYNC jewel LEDs + CHG / HIDE oval matte keys)
-                  val utilRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                  btnPeak = JewelLedButton(this, "PEAK").apply {
-                      setOnClickListener {
-                          speanaView.peakHold = !speanaView.peakHold
-                          prefs.edit().putBoolean("peak_hold", speanaView.peakHold).apply()
-                          updateUI()
-                      }
-                  }
-                  btnSync = JewelLedButton(this, "SYNC").apply {
-                      setOnClickListener {
-                          syncOpen = !syncOpen
-                          applyWingVisibility()
-                          updateUI()
-                      }
-                  }
-                  utilRow1.addView(btnPeak, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(3) })
-                  utilRow1.addView(btnSync, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(3) })
-                  wing.addView(utilRow1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
-                  val utilRow2 = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
-                      setPadding(dp(8), 0, dp(6), 0)
-                      background = GradientDrawable().apply {
-                          shape = GradientDrawable.RECTANGLE
-                          cornerRadius = dp(16).toFloat()
-                          setColor(0xFF121513.toInt())
-                          setStroke(dp(1), 0xFF2B312E.toInt())
-                      }
-                  }
-                  boltIcon = ChargingBoltIconView(this).apply {
-                      charging = isCharging
-                      contentDescription = "充電状態"
-                  }
-                  utilRow2.addView(boltIcon, LinearLayout.LayoutParams(dp(24), dp(26)).apply {
-                      rightMargin = dp(2)
+                  wing.addView(matte, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                      bottomMargin = dp(6)
                   })
-                  val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                  val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVol)
-                  val trackBg = GradientDrawable().apply {
-                      shape = GradientDrawable.RECTANGLE
-                      cornerRadius = dp(3).toFloat()
-                      setColor(0xFF282C2A.toInt())
-                      setSize(-1, dp(4))
-                  }
-                  val trackFill = ClipDrawable(
-                      GradientDrawable().apply {
-                          shape = GradientDrawable.RECTANGLE
-                          cornerRadius = dp(3).toFloat()
-                          setColor(0xFF525A56.toInt())
-                          setSize(-1, dp(4))
-                      },
-                      Gravity.START,
-                      ClipDrawable.HORIZONTAL
-                  )
-                  val trackLayer = LayerDrawable(arrayOf(trackBg, trackFill)).apply {
-                      setId(0, android.R.id.background)
-                      setId(1, android.R.id.progress)
-                  }
-                  val thumbHalo = GradientDrawable().apply {
-                      shape = GradientDrawable.OVAL
-                      gradientType = GradientDrawable.RADIAL_GRADIENT
-                      gradientRadius = dp(11).toFloat()
-                      colors = intArrayOf(0xAA78FF96.toInt(), 0x444AE86E.toInt(), 0x004AE86E)
-                      setSize(dp(22), dp(22))
-                  }
-                  val thumbCore = GradientDrawable().apply {
-                      shape = GradientDrawable.OVAL
-                      gradientType = GradientDrawable.RADIAL_GRADIENT
-                      gradientRadius = dp(7).toFloat()
-                      colors = intArrayOf(0xFFE8FFEC.toInt(), 0xFF6EF58A.toInt(), 0xFF28B84E.toInt())
-                      setSize(dp(13), dp(13))
-                  }
-                  val thumbDrawable = LayerDrawable(arrayOf(thumbHalo, thumbCore)).apply {
-                      setLayerGravity(0, Gravity.CENTER)
-                      setLayerGravity(1, Gravity.CENTER)
-                      setLayerSize(0, dp(22), dp(22))
-                      setLayerSize(1, dp(13), dp(13))
-                  }
-                  volSlider = SeekBar(this).apply {
-                      max = maxVol
-                      progress = curVol
-                      splitTrack = false
-                      progressDrawable = trackLayer
-                      thumb = thumbDrawable
-                      setPadding(dp(6), 0, dp(6), 0)
-                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                              if (fromUser) {
-                                  audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0)
-                              }
-                          }
-                          override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                          override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-                      })
-                  }
-                  utilRow2.addView(volSlider, LinearLayout.LayoutParams(0, dp(32), 1f))
-                  wing.addView(
-                      utilRow2,
-                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                          topMargin = dp(5)
-                          bottomMargin = dp(7)
-                      }
-                  )
 
-                  // Bottom 3x2 clear-acrylic lime-green square key matrix
+                  // Bottom clear-acrylic lime-green block matrix:
+                  //   Top row (2x1): PEAK | SYNC  (orange dot when active)
+                  //   Bottom row (3x1): SPEC | DUAL | DOT  (orange dot when selected)
                   val gridWrap = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setPadding(dp(4), dp(4), dp(4), dp(4))
@@ -1331,36 +1505,35 @@ jobs:
                       }
                   }
 
-                  keyInt = AcrylicKeyView(this, "PREV", showDot = false).apply {
+                  keyPeak = AcrylicKeyView(this, "PEAK", showDot = true).apply {
                       setOnClickListener {
-                          MediaTrackService.skipPrevious()
+                          speanaView.peakHold = !speanaView.peakHold
+                          prefs.edit().putBoolean("peak_hold", speanaView.peakHold).apply()
+                          updateUI()
                       }
                   }
-                  keyMic = AcrylicKeyView(this, "PLAY", showDot = false).apply {
+                  keyFps = AcrylicKeyView(this, "FPS", showDot = true).apply {
                       setOnClickListener {
-                          MediaTrackService.togglePlayPause()
+                          speanaView.targetFps = if (speanaView.targetFps >= 60) 30 else 60
+                          prefs.edit().putInt("target_fps", speanaView.targetFps).apply()
+                          updateUI()
                       }
                   }
-                  keyDemo = AcrylicKeyView(this, "NEXT", showDot = false).apply {
-                      setOnClickListener {
-                          MediaTrackService.skipNext()
-                      }
-                  }
-                  keySpec = AcrylicKeyView(this, "SPEC").apply {
+                  keySpec = AcrylicKeyView(this, "SPEC", showDot = true).apply {
                       setOnClickListener {
                           speanaView.dispMode = VfdSpeanaView.DispMode.SPEC
                           prefs.edit().putString("disp_mode", "SPEC").apply()
                           updateUI()
                       }
                   }
-                  keyDual = AcrylicKeyView(this, "DUAL").apply {
+                  keyDual = AcrylicKeyView(this, "DUAL", showDot = true).apply {
                       setOnClickListener {
                           speanaView.dispMode = VfdSpeanaView.DispMode.DUAL
                           prefs.edit().putString("disp_mode", "DUAL").apply()
                           updateUI()
                       }
                   }
-                  keyDot = AcrylicKeyView(this, "DOT").apply {
+                  keyDot = AcrylicKeyView(this, "DOT", showDot = true).apply {
                       setOnClickListener {
                           speanaView.dispMode = VfdSpeanaView.DispMode.DOT
                           prefs.edit().putString("disp_mode", "DOT").apply()
@@ -1368,12 +1541,24 @@ jobs:
                       }
                   }
 
+                  keyFft = AcrylicKeyView(this, "FFT", showDot = true).apply {
+                      setOnClickListener {
+                          captureFftSize = when (captureFftSize) {
+                              256 -> 512
+                              512 -> 1024
+                              else -> 256
+                          }
+                          prefs.edit().putInt("fft_size", captureFftSize).apply()
+                          if (hasAudioPermission() && sourceMode != SourceMode.DEMO) startActiveSource() else updateUI()
+                      }
+                  }
+
                   val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                   val r2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                   val keySize = dp(60)
-                  r1.addView(keyInt, LinearLayout.LayoutParams(0, keySize, 1f).apply { rightMargin = dp(3) })
-                  r1.addView(keyMic, LinearLayout.LayoutParams(0, keySize, 1f).apply { leftMargin = dp(1); rightMargin = dp(1) })
-                  r1.addView(keyDemo, LinearLayout.LayoutParams(0, keySize, 1f).apply { leftMargin = dp(3) })
+                  r1.addView(keyPeak, LinearLayout.LayoutParams(0, keySize, 1f).apply { rightMargin = dp(3) })
+                  r1.addView(keyFft, LinearLayout.LayoutParams(0, keySize, 1f).apply { leftMargin = dp(1); rightMargin = dp(1) })
+                  r1.addView(keyFps, LinearLayout.LayoutParams(0, keySize, 1f).apply { leftMargin = dp(3) })
 
                   r2.addView(keySpec, LinearLayout.LayoutParams(0, keySize, 1f).apply { rightMargin = dp(3) })
                   r2.addView(keyDual, LinearLayout.LayoutParams(0, keySize, 1f).apply { leftMargin = dp(1); rightMargin = dp(1) })
@@ -1477,17 +1662,13 @@ jobs:
 
               private fun updateUI() {
                   mainHandler.post {
-                      keyInt.active = false
-                      keyMic.active = false
-                      keyDemo.active = false
+                      keyPeak.active = speanaView.peakHold
+                      keyFps.active = speanaView.targetFps >= 60
+                      keyFft.active = captureFftSize <= 512
                       keySpec.active = speanaView.dispMode == VfdSpeanaView.DispMode.SPEC
                       keyDual.active = speanaView.dispMode == VfdSpeanaView.DispMode.DUAL
                       keyDot.active = speanaView.dispMode == VfdSpeanaView.DispMode.DOT
 
-                      btnPeak.active = speanaView.peakHold
-                      btnSync.active = syncOpen
-
-                      if (::boltIcon.isInitialized) boltIcon.charging = isCharging
                       syncVolumeSlider()
 
                       tvDly.text = "DELAY"

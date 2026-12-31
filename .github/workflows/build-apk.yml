@@ -395,13 +395,15 @@ jobs:
                   }
               private var pressedDown = false
               private val rect = RectF()
+              private val innerRect = RectF()
               private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val path = Path()
               private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                   typeface = Typeface.create("sans-serif", Typeface.NORMAL)
                   color = 0xF5F8FFF6.toInt()
               }
               private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                  maskFilter = BlurMaskFilter(10f, BlurMaskFilter.Blur.NORMAL)
+                  maskFilter = BlurMaskFilter(9f, BlurMaskFilter.Blur.NORMAL)
               }
 
               init {
@@ -421,67 +423,141 @@ jobs:
                   val w = width.toFloat()
                   val h = height.toFloat()
                   if (w <= 0f || h <= 0f) return
-                  val offY = if (pressedDown) 1.5f else 0f
-                  val topBevel = max(5f, h * 0.085f)
-                  val rightBevel = max(5f, w * 0.085f)
-                  rect.set(2f, 2f + offY, w - 2f, h - 2f)
+                  val d = resources.displayMetrics.density
+                  val offY = if (pressedDown) 1.3f * d else 0f
+                  val bevelR = max(3.5f * d, w * 0.088f)
+                  val bevelB = max(4.0f * d, h * 0.095f)
+                  val bevelT = max(2.8f * d, h * 0.068f)
+                  val bevelL = max(1.8f * d, w * 0.042f)
+                  val cr = 3.2f * d
 
-                  // Constant luminous clear-acrylic lime-green glow (no tone shift on press or selection)
-                  glowPaint.color = 0x628CF040
-                  canvas.drawRoundRect(rect, 3f, 3f, glowPaint)
+                  // Outer dark recessed seam
+                  rect.set(1f, 1f + offY, w - 1f, h - 1f)
 
-                  // Constant diffused olive-lime illuminated internal block
+                  // Subtle luminous olive-lime internal backlight halo
+                  glowPaint.color = 0x528AE63A.toInt()
+                  canvas.drawRoundRect(rect, cr, cr, glowPaint)
+
+                  // Crystal-clear extruded translucent acrylic outer body (透明側面 / bottom & right glass wall)
                   paint.style = Paint.Style.FILL
                   paint.shader = LinearGradient(
-                      0f, 0f, w, h,
-                      intArrayOf(0xF8B8F474.toInt(), 0xF588DC48.toInt(), 0xF56CBE34.toInt()),
-                      floatArrayOf(0f, 0.46f, 1f),
+                      0f, rect.top, rect.right, rect.bottom,
+                      intArrayOf(
+                          0xDCEAFCE2.toInt(),
+                          0xB4A9E28C.toInt(),
+                          0xC868A842.toInt(),
+                          0xDCE6FFDA.toInt()
+                      ),
+                      floatArrayOf(0f, 0.35f, 0.78f, 1f),
                       Shader.TileMode.CLAMP
                   )
-                  canvas.drawRoundRect(rect, 3f, 3f, paint)
+                  canvas.drawRoundRect(rect, cr, cr, paint)
                   paint.shader = null
 
-                  // Thick clear-glass top & right bevel edges with crisp shine
-                  paint.color = 0xC4F0FFE8.toInt()
-                  canvas.drawRect(rect.left, rect.top, rect.right, rect.top + topBevel, paint)
-                  paint.color = 0x92E2FCD8.toInt()
-                  canvas.drawRect(rect.right - rightBevel, rect.top, rect.right, rect.bottom, paint)
+                  // Right crystal facet refraction wedge
+                  path.reset()
+                  path.moveTo(rect.right - bevelR, rect.top + bevelT)
+                  path.lineTo(rect.right, rect.top)
+                  path.lineTo(rect.right, rect.bottom)
+                  path.lineTo(rect.right - bevelR, rect.bottom - bevelB)
+                  path.close()
+                  paint.shader = LinearGradient(
+                      rect.right - bevelR, rect.top, rect.right, rect.bottom,
+                      intArrayOf(0xB8E8FFE2.toInt(), 0x867AB85C.toInt(), 0xB8D8F8CC.toInt()),
+                      floatArrayOf(0f, 0.52f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawPath(path, paint)
+                  paint.shader = null
 
-                  // Subtle inner glossy highlight band across upper glass
-                  paint.color = 0x2EFFFFFF
-                  canvas.drawRect(rect.left, rect.top + topBevel, rect.right - rightBevel, rect.top + h * 0.34f, paint)
+                  // Bottom crystal facet refraction wedge
+                  path.reset()
+                  path.moveTo(rect.left + bevelL, rect.bottom - bevelB)
+                  path.lineTo(rect.right - bevelR, rect.bottom - bevelB)
+                  path.lineTo(rect.right, rect.bottom)
+                  path.lineTo(rect.left, rect.bottom)
+                  path.close()
+                  paint.shader = LinearGradient(
+                      rect.left, rect.bottom - bevelB, rect.left, rect.bottom,
+                      intArrayOf(0xA895CC66.toInt(), 0xD8E4FFD4.toInt()),
+                      null,
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawPath(path, paint)
+                  paint.shader = null
 
-                  // Bottom dark seam rim
-                  paint.color = 0xB840761C.toInt()
-                  canvas.drawRect(rect.left, rect.bottom - 2.5f, rect.right, rect.bottom, paint)
+                  // Inner diffused translucent olive-lime acrylic face
+                  innerRect.set(rect.left + bevelL, rect.top + bevelT, rect.right - bevelR, rect.bottom - bevelB)
+                  paint.shader = LinearGradient(
+                      innerRect.left, innerRect.top, innerRect.right, innerRect.bottom,
+                      intArrayOf(0xE8B4EC76.toInt(), 0xE27EC448.toInt(), 0xE45FA234.toInt()),
+                      floatArrayOf(0f, 0.48f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(innerRect, 1.8f * d, 1.8f * d, paint)
+                  paint.shader = null
 
-                  // Embedded top-left indicator dot (mode row only: white unselected, glowing orange selected)
+                  // Subtle curved upper internal glass sheen
+                  paint.shader = LinearGradient(
+                      innerRect.left, innerRect.top, innerRect.left, innerRect.top + innerRect.height() * 0.45f,
+                      intArrayOf(0x4AFFFFFF.toInt(), 0x05FFFFFF.toInt()),
+                      null,
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(
+                      RectF(innerRect.left, innerRect.top, innerRect.right, innerRect.top + innerRect.height() * 0.46f),
+                      1.5f * d, 1.5f * d, paint
+                  )
+                  paint.shader = null
+
+                  // Crisp optical specular highlight lines on top & inner edges
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = max(1f, 0.85f * d)
+                  paint.color = 0xC8F6FFF2.toInt()
+                  canvas.drawLine(rect.left + cr * 0.5f, rect.top + 0.5f * d, rect.right - cr * 0.5f, rect.top + 0.5f * d, paint)
+                  paint.color = 0x72FFFFFF.toInt()
+                  canvas.drawLine(innerRect.left, innerRect.top + 0.4f * d, innerRect.right, innerRect.top + 0.4f * d, paint)
+                  canvas.drawLine(innerRect.right - 0.3f * d, innerRect.top, innerRect.right - 0.3f * d, innerRect.bottom, paint)
+
+                  // Subtle dark outer perimeter stroke for separation
+                  paint.strokeWidth = max(1f, 0.9f * d)
+                  paint.color = 0x90213A14.toInt()
+                  canvas.drawRoundRect(rect, cr, cr, paint)
+                  paint.style = Paint.Style.FILL
+
+                  // Buried top-left dimple LED (warm amber-orange inner glow when active)
                   if (showDot) {
-                      val dotX = rect.left + w * 0.17f
-                      val dotY = rect.top + h * 0.22f
-                      val dotR = max(3.5f, min(w, h) * 0.058f)
+                      val dotX = innerRect.left + innerRect.width() * 0.18f
+                      val dotY = innerRect.top + innerRect.height() * 0.21f
+                      val dotR = max(3.0f * d * 0.48f, min(innerRect.width(), innerRect.height()) * 0.072f)
                       if (active) {
-                          glowPaint.color = 0xEBFF6E20.toInt()
-                          canvas.drawCircle(dotX, dotY, dotR * 1.65f, glowPaint)
-                          paint.color = 0xFFFF7C2B.toInt()
-                          canvas.drawCircle(dotX, dotY, dotR, paint)
-                          paint.color = 0xFFFFF0C8.toInt()
-                          canvas.drawCircle(dotX - dotR * 0.22f, dotY - dotR * 0.22f, dotR * 0.45f, paint)
+                          glowPaint.color = 0xE6FF6B1A.toInt()
+                          canvas.drawCircle(dotX, dotY, dotR * 2.15f, glowPaint)
+                          paint.shader = android.graphics.RadialGradient(
+                              dotX - dotR * 0.22f, dotY - dotR * 0.22f, dotR * 1.25f,
+                              intArrayOf(0xFFFFF4C8.toInt(), 0xFFFF882E.toInt(), 0xFFD94400.toInt()),
+                              floatArrayOf(0f, 0.48f, 1f),
+                              Shader.TileMode.CLAMP
+                          )
+                          canvas.drawCircle(dotX, dotY, dotR * 1.05f, paint)
+                          paint.shader = null
                       } else {
-                          paint.color = 0xF0F4F8F2.toInt()
+                          // Recessed translucent dimple inside acrylic
+                          paint.shader = android.graphics.RadialGradient(
+                              dotX - dotR * 0.2f, dotY - dotR * 0.2f, dotR * 1.2f,
+                              intArrayOf(0xE8F6FFF2.toInt(), 0xA8C8E0BC.toInt(), 0x68527E38.toInt()),
+                              floatArrayOf(0f, 0.55f, 1f),
+                              Shader.TileMode.CLAMP
+                          )
                           canvas.drawCircle(dotX, dotY, dotR, paint)
-                          paint.style = Paint.Style.STROKE
-                          paint.strokeWidth = 1f
-                          paint.color = 0x5A345C1A
-                          canvas.drawCircle(dotX, dotY, dotR, paint)
-                          paint.style = Paint.Style.FILL
+                          paint.shader = null
                       }
                   }
 
-                  // Clean slim upright white sans-serif label at bottom-left (P/M & DEFEAT style)
-                  textPaint.textSize = max(14f, min(28f, h * 0.21f))
-                  textPaint.setShadowLayer(2f, 0f, 0f, 0x7A245210)
-                  canvas.drawText(label, rect.left + w * 0.12f, rect.bottom - h * 0.12f, textPaint)
+                  // Crisp slim upright white sans-serif label at bottom-left
+                  textPaint.textSize = max(9.5f * d, min(12.2f * d, innerRect.height() * 0.23f))
+                  textPaint.setShadowLayer(1.6f * d, 0f, 0.5f * d, 0x8A1F4810.toInt())
+                  canvas.drawText(label, innerRect.left + innerRect.width() * 0.11f, innerRect.bottom - innerRect.height() * 0.12f, textPaint)
               }
           }
 
@@ -560,12 +636,18 @@ jobs:
           }
 
           class SlimArrowBtnView(context: Context, private val symbol: Symbol) : View(context) {
-              enum class Symbol { LEFT, RIGHT, MINUS, PLUS }
+              enum class Symbol { LEFT, RIGHT, DOWN_TEXT, UP_TEXT }
 
               private var pressedDown = false
-              private val rect = RectF()
+              private val grooveRect = RectF()
+              private val pillRect = RectF()
               private val arrowPath = Path()
               private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  textAlign = Paint.Align.CENTER
+                  typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                  color = 0xF2F2F5F0.toInt()
+              }
 
               init {
                   isClickable = true
@@ -583,31 +665,63 @@ jobs:
                   val w = width.toFloat()
                   val h = height.toFloat()
                   if (w <= 0f || h <= 0f) return
-                  val offY = if (pressedDown) 1.5f else 0f
-                  rect.set(1f, 1f + offY, w - 1f, h - 1f)
+                  val d = resources.displayMetrics.density
+                  val offY = if (pressedDown) 1.0f * d else 0f
 
+                  // Recessed oval groove (掘り込み溝)
+                  grooveRect.set(0.5f * d, 1.0f * d, w - 0.5f * d, h - 1.0f * d)
+                  val gR = grooveRect.height() * 0.5f
                   paint.style = Paint.Style.FILL
                   paint.shader = LinearGradient(
-                      0f, rect.top, 0f, rect.bottom,
-                      intArrayOf(0xFF292D2B.toInt(), 0xFF141716.toInt(), 0xFF0D0F0E.toInt()),
-                      floatArrayOf(0f, 0.5f, 1f),
+                      0f, grooveRect.top, 0f, grooveRect.bottom,
+                      intArrayOf(0xFF040505.toInt(), 0xFF0D100F.toInt(), 0xFF1A1E1C.toInt()),
+                      floatArrayOf(0f, 0.55f, 1f),
                       Shader.TileMode.CLAMP
                   )
-                  canvas.drawRoundRect(rect, 3f, 3f, paint)
+                  canvas.drawRoundRect(grooveRect, gR, gR, paint)
                   paint.shader = null
 
-                  paint.style = Paint.Style.STROKE
-                  paint.strokeWidth = 1.5f
-                  paint.color = 0xFF2E3430.toInt()
-                  canvas.drawRoundRect(rect, 3f, 3f, paint)
+                  // Sculpted convex pill body inside the groove
+                  val insetX = 2.0f * d
+                  val insetY = 2.0f * d
+                  pillRect.set(grooveRect.left + insetX, grooveRect.top + insetY + offY, grooveRect.right - insetX, grooveRect.bottom - insetY + offY * 0.4f)
+                  val pR = pillRect.height() * 0.5f
+                  paint.shader = LinearGradient(
+                      0f, pillRect.top, 0f, pillRect.bottom,
+                      intArrayOf(0xFF424744.toInt(), 0xFF232725.toInt(), 0xFF101312.toInt(), 0xFF1B1E1D.toInt()),
+                      floatArrayOf(0f, 0.42f, 0.84f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(pillRect, pR, pR, paint)
+                  paint.shader = null
 
-                  val cx = rect.centerX()
-                  val cy = rect.centerY()
-                  paint.color = 0xEFEBE0C8.toInt()
+                  // Glossy curved upper specular sheen on pill
+                  paint.shader = LinearGradient(
+                      0f, pillRect.top + 0.5f * d, 0f, pillRect.top + pillRect.height() * 0.46f,
+                      intArrayOf(0x46FFFFFF.toInt(), 0x06FFFFFF.toInt()),
+                      null,
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(
+                      RectF(pillRect.left + 2f * d, pillRect.top + 0.6f * d, pillRect.right - 2f * d, pillRect.top + pillRect.height() * 0.48f),
+                      pR, pR, paint
+                  )
+                  paint.shader = null
+
+                  // Pill outline
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = max(1f, 0.75f * d)
+                  paint.color = 0x99050606.toInt()
+                  canvas.drawRoundRect(pillRect, pR, pR, paint)
+                  paint.style = Paint.Style.FILL
+
+                  val cx = pillRect.centerX()
+                  val cy = pillRect.centerY()
                   when (symbol) {
                       Symbol.LEFT, Symbol.RIGHT -> {
-                          val halfW = min(w * 0.24f, h * 0.58f)
-                          val halfH = min(h * 0.145f, halfW * 0.34f)
+                          paint.color = 0xF2EFE6D0.toInt()
+                          val halfW = min(pillRect.width() * 0.30f, pillRect.height() * 0.92f)
+                          val halfH = min(pillRect.height() * 0.21f, halfW * 0.28f)
                           arrowPath.reset()
                           if (symbol == Symbol.RIGHT) {
                               arrowPath.moveTo(cx - halfW, cy - halfH)
@@ -619,18 +733,14 @@ jobs:
                               arrowPath.lineTo(cx + halfW, cy + halfH)
                           }
                           arrowPath.close()
-                          paint.style = Paint.Style.FILL
                           canvas.drawPath(arrowPath, paint)
                       }
-                      Symbol.MINUS, Symbol.PLUS -> {
-                          val halfLen = min(w * 0.16f, h * 0.22f)
-                          paint.style = Paint.Style.STROKE
-                          paint.strokeWidth = max(2.2f, h * 0.068f)
-                          paint.strokeCap = Paint.Cap.SQUARE
-                          canvas.drawLine(cx - halfLen, cy, cx + halfLen, cy, paint)
-                          if (symbol == Symbol.PLUS) {
-                              canvas.drawLine(cx, cy - halfLen, cx, cy + halfLen, paint)
-                          }
+                      Symbol.DOWN_TEXT, Symbol.UP_TEXT -> {
+                          val label = if (symbol == Symbol.DOWN_TEXT) "DOWN" else "UP"
+                          textPaint.textSize = min(9.8f * d, pillRect.height() * 0.46f)
+                          textPaint.letterSpacing = 0.05f
+                          val fm = textPaint.fontMetrics
+                          canvas.drawText(label, cx, cy - (fm.ascent + fm.descent) * 0.5f, textPaint)
                       }
                   }
               }
@@ -918,11 +1028,20 @@ jobs:
 
 
           class RoundGreenConvexBtnView(context: Context, label: String = "") : View(context) {
+              enum class PinMode { GREEN_ON, OFF, AMBER_ON }
+
               private var btnLabel = label
+              var mode: PinMode = PinMode.GREEN_ON
+                  set(value) {
+                      if (field != value) {
+                          field = value
+                          invalidate()
+                      }
+                  }
               private var pressedDown = false
               private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
               private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                  maskFilter = BlurMaskFilter(4f * context.resources.displayMetrics.density, BlurMaskFilter.Blur.NORMAL)
+                  maskFilter = BlurMaskFilter(4.5f * context.resources.displayMetrics.density, BlurMaskFilter.Blur.NORMAL)
               }
               private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                   textAlign = Paint.Align.CENTER
@@ -966,25 +1085,35 @@ jobs:
                   paint.color = 0xFF040605.toInt()
                   canvas.drawCircle(cx, cy, outerR, paint)
                   paint.style = Paint.Style.STROKE
-                  paint.strokeWidth = max(1f, 0.9f * d)
+                  paint.strokeWidth = max(1f, 0.85f * d)
                   paint.color = 0xFF28302B.toInt()
                   canvas.drawCircle(cx, cy, outerR - 0.5f * d, paint)
 
-                  // Subtle outer green backlit halo
-                  glowPaint.style = Paint.Style.FILL
-                  glowPaint.color = if (pressedDown) 0xCC58FF48.toInt() else 0x8848E838.toInt()
-                  canvas.drawCircle(cx, cy + offY * 0.5f, btnR * 1.04f, glowPaint)
+                  // Outer backlit halo (none when OFF)
+                  when (mode) {
+                      PinMode.GREEN_ON -> {
+                          glowPaint.style = Paint.Style.FILL
+                          glowPaint.color = if (pressedDown) 0xCC58FF48.toInt() else 0x8848E838.toInt()
+                          canvas.drawCircle(cx, cy + offY * 0.5f, btnR * 1.06f, glowPaint)
+                      }
+                      PinMode.AMBER_ON -> {
+                          glowPaint.style = Paint.Style.FILL
+                          glowPaint.color = if (pressedDown) 0xE6FF8428.toInt() else 0xAAFF6A18.toInt()
+                          canvas.drawCircle(cx, cy + offY * 0.5f, btnR * 1.10f, glowPaint)
+                      }
+                      PinMode.OFF -> { }
+                  }
 
-                  // Convex translucent lime-green dome cap (3D radial shading)
+                  // Convex dome cap (3D radial shading)
                   paint.style = Paint.Style.FILL
+                  val colors = when (mode) {
+                      PinMode.GREEN_ON -> intArrayOf(0xFFD8FFA0.toInt(), 0xFF6FE03A.toInt(), 0xFF39A01A.toInt(), 0xFF1D580B.toInt())
+                      PinMode.AMBER_ON -> intArrayOf(0xFFFFE6A8.toInt(), 0xFFFF8E2E.toInt(), 0xFFC8490A.toInt(), 0xFF5D1D03.toInt())
+                      PinMode.OFF -> intArrayOf(0xFF343A37.toInt(), 0xFF1F2422.toInt(), 0xFF121514.toInt(), 0xFF0A0C0B.toInt())
+                  }
                   paint.shader = android.graphics.RadialGradient(
                       cx - btnR * 0.28f, cy + offY - btnR * 0.30f, btnR * 1.35f,
-                      intArrayOf(
-                          0xFFD4FF96.toInt(),
-                          0xFF6FE03A.toInt(),
-                          0xFF39A01A.toInt(),
-                          0xFF1D580B.toInt()
-                      ),
+                      colors,
                       floatArrayOf(0f, 0.36f, 0.78f, 1f),
                       Shader.TileMode.CLAMP
                   )
@@ -992,31 +1121,244 @@ jobs:
                   paint.shader = null
 
                   // Glossy upper-left specular dome highlight
-                  paint.color = 0x6EFFFFFF.toInt()
+                  paint.color = when (mode) {
+                      PinMode.OFF -> 0x26FFFFFF.toInt()
+                      else -> 0x70FFFFFF.toInt()
+                  }
                   canvas.drawOval(
                       RectF(
-                          cx - btnR * 0.52f,
-                          cy + offY - btnR * 0.72f,
-                          cx + btnR * 0.20f,
-                          cy + offY - btnR * 0.26f
+                          cx - btnR * 0.50f,
+                          cy + offY - btnR * 0.70f,
+                          cx + btnR * 0.18f,
+                          cy + offY - btnR * 0.24f
                       ),
                       paint
                   )
 
-                  // Crisp dark lower rim edge
+                  // Crisp rim edge
                   paint.style = Paint.Style.STROKE
-                  paint.strokeWidth = max(1f, 0.9f * d)
-                  paint.color = 0x9018420C.toInt()
+                  paint.strokeWidth = max(1f, 0.85f * d)
+                  paint.color = when (mode) {
+                      PinMode.GREEN_ON -> 0x9018420C.toInt()
+                      PinMode.AMBER_ON -> 0x90562004.toInt()
+                      PinMode.OFF -> 0xA0303834.toInt()
+                  }
                   canvas.drawCircle(cx, cy + offY, btnR - 0.4f * d, paint)
 
-                  // Optional compact center label (e.g. P1/P2/P3 or CAL)
+                  // Center label
                   if (btnLabel.isNotEmpty()) {
-                      textPaint.textSize = btnR * 0.72f
-                      textPaint.color = 0xE60B2405.toInt()
+                      textPaint.textSize = if (btnLabel.length == 1) btnR * 0.96f else btnR * 0.72f
+                      textPaint.color = when (mode) {
+                          PinMode.GREEN_ON -> 0xE60B2405.toInt()
+                          PinMode.AMBER_ON -> 0xEE2B0E02.toInt()
+                          PinMode.OFF -> 0x7A9CA8A2.toInt()
+                      }
                       val fm = textPaint.fontMetrics
                       val ty = cy + offY - (fm.ascent + fm.descent) * 0.5f
                       canvas.drawText(btnLabel, cx, ty, textPaint)
                   }
+              }
+          }
+
+          /**
+           * Glossy black protruding convex capsule knob (ALPINE 3348 EQ knob homage) for SPEED.
+           */
+          class CenterKnobBtnView(context: Context, private val label: String) : View(context) {
+              private var pressedDown = false
+              private val rect = RectF()
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  textAlign = Paint.Align.CENTER
+                  typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                  color = 0xF5F4F8F5.toInt()
+              }
+
+              init {
+                  isClickable = true
+              }
+
+              override fun onTouchEvent(event: MotionEvent): Boolean {
+                  when (event.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> { pressedDown = true; invalidate() }
+                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { pressedDown = false; invalidate() }
+                  }
+                  return super.onTouchEvent(event)
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+                  val d = resources.displayMetrics.density
+                  val offY = if (pressedDown) 1.2f * d else 0f
+
+                  // Deep drop shadow under protruding knob
+                  paint.style = Paint.Style.FILL
+                  paint.color = 0xCC000000.toInt()
+                  canvas.drawRoundRect(RectF(2f * d, 3.2f * d, w - 2f * d, h - 0.5f * d), h * 0.5f, h * 0.5f, paint)
+
+                  rect.set(1.5f * d, 1.0f * d + offY, w - 1.5f * d, h - 2.0f * d + offY * 0.5f)
+                  val r = rect.height() * 0.5f
+                  paint.shader = LinearGradient(
+                      0f, rect.top, 0f, rect.bottom,
+                      intArrayOf(0xFF4F5451.toInt(), 0xFF1D201E.toInt(), 0xFF070808.toInt(), 0xFF1F2321.toInt()),
+                      floatArrayOf(0f, 0.36f, 0.78f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(rect, r, r, paint)
+                  paint.shader = null
+
+                  // Curved bright top specular highlight band
+                  paint.shader = LinearGradient(
+                      0f, rect.top + 0.6f * d, 0f, rect.top + rect.height() * 0.42f,
+                      intArrayOf(0x62FFFFFF.toInt(), 0x05FFFFFF.toInt()),
+                      null,
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(
+                      RectF(rect.left + 3f * d, rect.top + 0.8f * d, rect.right - 3f * d, rect.top + rect.height() * 0.44f),
+                      r, r, paint
+                  )
+                  paint.shader = null
+
+                  // Crisp dark bevel outline
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = max(1f, 0.8f * d)
+                  paint.color = 0xAA060707.toInt()
+                  canvas.drawRoundRect(rect, r, r, paint)
+                  paint.style = Paint.Style.FILL
+
+                  textPaint.textSize = min(10.5f * d, rect.height() * 0.44f)
+                  textPaint.letterSpacing = 0.06f
+                  val fm = textPaint.fontMetrics
+                  canvas.drawText(label, rect.centerX(), rect.centerY() - (fm.ascent + fm.descent) * 0.5f, textPaint)
+              }
+          }
+
+          /**
+           * Molded matte-charcoal ALPINE 3348 DSG bay backdrop with upper/lower arched cutouts,
+           * deep middle knob groove, and left/right oval recessed pin sockets (サイドベース風).
+           */
+          class DsgMoldedBayLayout(context: Context) : LinearLayout(context) {
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val platePath = Path()
+              private val rect = RectF()
+
+              init {
+                  setWillNotDraw(false)
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+                  val d = resources.displayMetrics.density
+                  val cr = 3.5f * d
+
+                  // Deep dark recessed bay floor (visible inside center groove)
+                  rect.set(0f, 0f, w, h)
+                  paint.style = Paint.Style.FILL
+                  paint.shader = LinearGradient(
+                      0f, 0f, 0f, h,
+                      intArrayOf(0xFF0A0C0B.toInt(), 0xFF050606.toInt(), 0xFF090B0A.toInt()),
+                      floatArrayOf(0f, 0.5f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawRoundRect(rect, cr, cr, paint)
+                  paint.shader = null
+
+                  val midY = h * 0.5f
+                  val grooveHalfH = max(13f * d, h * 0.145f)
+                  val archHalfW = min(w * 0.28f, 58f * d)
+                  val archDepth = grooveHalfH * 0.62f
+
+                  // Upper molded matte plate (DELAY) with bottom center arched cutout
+                  val topPlateBot = midY - grooveHalfH + archDepth
+                  platePath.reset()
+                  platePath.moveTo(1.5f * d, 1.5f * d)
+                  platePath.lineTo(w - 1.5f * d, 1.5f * d)
+                  platePath.lineTo(w - 1.5f * d, topPlateBot)
+                  platePath.lineTo(w * 0.5f + archHalfW, topPlateBot)
+                  platePath.quadTo(w * 0.5f + archHalfW * 0.72f, midY - grooveHalfH, w * 0.5f + archHalfW * 0.52f, midY - grooveHalfH)
+                  platePath.lineTo(w * 0.5f - archHalfW * 0.52f, midY - grooveHalfH)
+                  platePath.quadTo(w * 0.5f - archHalfW * 0.72f, midY - grooveHalfH, w * 0.5f - archHalfW, topPlateBot)
+                  platePath.lineTo(1.5f * d, topPlateBot)
+                  platePath.close()
+
+                  paint.shader = LinearGradient(
+                      0f, 1.5f * d, 0f, topPlateBot,
+                      intArrayOf(0xFF343936.toInt(), 0xFF232725.toInt(), 0xFF191C1B.toInt()),
+                      floatArrayOf(0f, 0.55f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawPath(platePath, paint)
+                  paint.shader = null
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = max(1f, 0.85f * d)
+                  paint.color = 0x45FFFFFF.toInt()
+                  canvas.drawLine(3f * d, 2.0f * d, w - 3f * d, 2.0f * d, paint)
+                  paint.color = 0xA0070808.toInt()
+                  canvas.drawPath(platePath, paint)
+                  paint.style = Paint.Style.FILL
+
+                  // Lower molded matte plate (GAIN) with top center arched cutout
+                  val botPlateTop = midY + grooveHalfH - archDepth
+                  platePath.reset()
+                  platePath.moveTo(1.5f * d, h - 1.5f * d)
+                  platePath.lineTo(w - 1.5f * d, h - 1.5f * d)
+                  platePath.lineTo(w - 1.5f * d, botPlateTop)
+                  platePath.lineTo(w * 0.5f + archHalfW, botPlateTop)
+                  platePath.quadTo(w * 0.5f + archHalfW * 0.72f, midY + grooveHalfH, w * 0.5f + archHalfW * 0.52f, midY + grooveHalfH)
+                  platePath.lineTo(w * 0.5f - archHalfW * 0.52f, midY + grooveHalfH)
+                  platePath.quadTo(w * 0.5f - archHalfW * 0.72f, midY + grooveHalfH, w * 0.5f - archHalfW, botPlateTop)
+                  platePath.lineTo(1.5f * d, botPlateTop)
+                  platePath.close()
+
+                  paint.shader = LinearGradient(
+                      0f, botPlateTop, 0f, h - 1.5f * d,
+                      intArrayOf(0xFF2E3330.toInt(), 0xFF202422.toInt(), 0xFF141716.toInt()),
+                      floatArrayOf(0f, 0.5f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawPath(platePath, paint)
+                  paint.shader = null
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = max(1f, 0.85f * d)
+                  paint.color = 0x35FFFFFF.toInt()
+                  canvas.drawLine(3f * d, botPlateTop + 0.5f * d, w * 0.5f - archHalfW, botPlateTop + 0.5f * d, paint)
+                  canvas.drawLine(w * 0.5f + archHalfW, botPlateTop + 0.5f * d, w - 3f * d, botPlateTop + 0.5f * d, paint)
+                  paint.color = 0xA0070808.toInt()
+                  canvas.drawPath(platePath, paint)
+                  paint.style = Paint.Style.FILL
+
+                  // Recessed left & right oval dishes (サイドベース風) framing 1 & 2 pins
+                  val dishW = 36f * d
+                  val dishH = 22f * d
+                  val dishY = midY - dishH * 0.5f
+                  val leftDish = RectF(4f * d, dishY, 4f * d + dishW, dishY + dishH)
+                  val rightDish = RectF(w - 4f * d - dishW, dishY, w - 4f * d, dishY + dishH)
+                  for (dr in arrayOf(leftDish, rightDish)) {
+                      paint.shader = LinearGradient(
+                          dr.left, dr.top, dr.left, dr.bottom,
+                          intArrayOf(0xFF040505.toInt(), 0xFF131615.toInt(), 0xFF222724.toInt()),
+                          floatArrayOf(0f, 0.55f, 1f),
+                          Shader.TileMode.CLAMP
+                      )
+                      canvas.drawRoundRect(dr, dishH * 0.5f, dishH * 0.5f, paint)
+                      paint.shader = null
+                      paint.style = Paint.Style.STROKE
+                      paint.strokeWidth = max(1f, 0.7f * d)
+                      paint.color = 0x38FFFFFF.toInt()
+                      canvas.drawRoundRect(dr, dishH * 0.5f, dishH * 0.5f, paint)
+                      paint.style = Paint.Style.FILL
+                  }
+
+                  // Outer bay frame border
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = max(1f, 1f * d)
+                  paint.color = 0xFF282E2B.toInt()
+                  canvas.drawRoundRect(rect, cr, cr, paint)
+                  paint.style = Paint.Style.FILL
               }
           }
 
@@ -1072,12 +1414,15 @@ jobs:
               private lateinit var keyDual: AcrylicKeyView
               private lateinit var keyDot: AcrylicKeyView
               private lateinit var volSlider: AnalogVolumeSliderView
+              private lateinit var btnMute: RoundGreenConvexBtnView
+              private var isMuted = false
+              private var lastUnmutedVol = 0
               private lateinit var audioManager: AudioManager
 
               private lateinit var btnDlyMinus: SlimArrowBtnView
               private lateinit var btnDlyPlus: SlimArrowBtnView
               private lateinit var tvDly: TextView
-              private lateinit var btnSpd: Button
+              private lateinit var btnSpd: CenterKnobBtnView
               private lateinit var btnP1: RoundGreenConvexBtnView
               private lateinit var btnP2: RoundGreenConvexBtnView
               private lateinit var btnGainMinus: SlimArrowBtnView
@@ -1439,6 +1784,11 @@ jobs:
                   val curV = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxV)
                   if (volSlider.maxValue != maxV) volSlider.maxValue = maxV
                   if (volSlider.progress != curV) volSlider.progress = curV
+                  isMuted = (curV == 0)
+                  if (curV > 0) lastUnmutedVol = curV
+                  if (::btnMute.isInitialized) {
+                      btnMute.mode = if (isMuted) RoundGreenConvexBtnView.PinMode.AMBER_ON else RoundGreenConvexBtnView.PinMode.OFF
+                  }
               }
 
               private fun hasAudioPermission(): Boolean {
@@ -1567,11 +1917,11 @@ jobs:
                       }
                   )
 
-                  // Volume slider (muted gray track, glowing round green thumb, no charging icon)
+                  // Volume slider bay with M mute pin aligned STRICTLY above pin "1"
                   val volWrap = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
-                      setPadding(dp(10), 0, dp(10), 0)
+                      setPadding(dp(8), 0, dp(10), 0)
                       background = GradientDrawable().apply {
                           shape = GradientDrawable.RECTANGLE
                           cornerRadius = dp(15).toFloat()
@@ -1581,15 +1931,50 @@ jobs:
                   }
                   val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                   val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVol)
+                  lastUnmutedVol = if (curVol > 0) curVol else (maxVol / 3).coerceAtLeast(1)
+                  isMuted = (curVol == 0)
+                  btnMute = RoundGreenConvexBtnView(this, "M").apply {
+                      mode = if (isMuted) RoundGreenConvexBtnView.PinMode.AMBER_ON else RoundGreenConvexBtnView.PinMode.OFF
+                      contentDescription = "ミュート切替"
+                      setOnClickListener {
+                          val mv = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                          val cv = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, mv)
+                          if (cv > 0) {
+                              lastUnmutedVol = cv
+                              audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+                              isMuted = true
+                              mode = RoundGreenConvexBtnView.PinMode.AMBER_ON
+                              volSlider.progress = 0
+                              showDsgOnSubLcd("MUTE", "ON")
+                          } else {
+                              val restore = lastUnmutedVol.coerceIn(1, mv)
+                              audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, restore, 0)
+                              isMuted = false
+                              mode = RoundGreenConvexBtnView.PinMode.OFF
+                              volSlider.progress = restore
+                              showDsgOnSubLcd("MUTE", "OFF")
+                          }
+                      }
+                  }
                   volSlider = AnalogVolumeSliderView(this).apply {
                       maxValue = maxVol
                       progress = curVol
                       contentDescription = "音量スライダー"
                       onVolumeChanged = { v ->
                           audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)
+                          if (v > 0) {
+                              lastUnmutedVol = v
+                              isMuted = false
+                          } else {
+                              isMuted = true
+                          }
+                          btnMute.mode = if (isMuted) RoundGreenConvexBtnView.PinMode.AMBER_ON else RoundGreenConvexBtnView.PinMode.OFF
                       }
                   }
-                  volWrap.addView(volSlider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34)))
+                  volWrap.addView(btnMute, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                      rightMargin = dp(8)
+                  })
+                  volWrap.addView(volSlider, LinearLayout.LayoutParams(0, dp(34), 1f))
                   wing.addView(
                       volWrap,
                       LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34)).apply {
@@ -1597,24 +1982,19 @@ jobs:
                       }
                   )
 
-                  // Middle matte rocker bay (DELAY / short centered SPEED / GAIN)
-                  val matte = LinearLayout(this).apply {
+                  // Middle sculpted ALPINE 3348 DSG bay (DOWN/DELAY/UP, 1/SPEED/2, ◄/GAIN/►)
+                  val matte = DsgMoldedBayLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       gravity = Gravity.CENTER_VERTICAL
-                      setPadding(dp(6), dp(6), dp(6), dp(6))
-                      background = GradientDrawable().apply {
-                          setColor(0xFF111312.toInt())
-                          cornerRadius = dp(3).toFloat()
-                          setStroke(dp(1), 0xFF262B28.toInt())
-                      }
+                      setPadding(dp(8), dp(6), dp(8), dp(6))
                   }
 
-                  // Row 1: Delay sync
+                  // Row 1: DELAY (DOWN / UP sculpted pill buttons)
                   val rowDly = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
                   }
-                  btnDlyMinus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.LEFT).apply {
+                  btnDlyMinus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.DOWN_TEXT).apply {
                       contentDescription = "DELAY 減少"
                       setOnClickListener {
                           speanaView.delayMs = (speanaView.delayMs - 25).coerceIn(0, 600)
@@ -1624,7 +2004,7 @@ jobs:
                       }
                   }
                   tvDly = makeReadout()
-                  btnDlyPlus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.RIGHT).apply {
+                  btnDlyPlus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.UP_TEXT).apply {
                       contentDescription = "DELAY 増加"
                       setOnClickListener {
                           speanaView.delayMs = (speanaView.delayMs + 25).coerceIn(0, 600)
@@ -1633,23 +2013,27 @@ jobs:
                           updateUI()
                       }
                   }
-                  rowDly.addView(btnDlyMinus, LinearLayout.LayoutParams(0, dp(28), 1f))
-                  rowDly.addView(tvDly, LinearLayout.LayoutParams(dp(58), dp(28)))
-                  rowDly.addView(btnDlyPlus, LinearLayout.LayoutParams(0, dp(28), 1f))
+                  rowDly.addView(btnDlyMinus, LinearLayout.LayoutParams(0, dp(26), 1f))
+                  rowDly.addView(tvDly, LinearLayout.LayoutParams(dp(56), dp(26)))
+                  rowDly.addView(btnDlyPlus, LinearLayout.LayoutParams(0, dp(26), 1f))
                   matte.addView(rowDly)
 
-                  // Row 2: Short centered SPEED button
-                  btnSpd = makeRockerBtn("SPEED") {
-                      speanaView.respMode = when (speanaView.respMode) {
-                          VfdSpeanaView.RespMode.FAST -> VfdSpeanaView.RespMode.MID
-                          VfdSpeanaView.RespMode.MID -> VfdSpeanaView.RespMode.SLOW
-                          VfdSpeanaView.RespMode.SLOW -> VfdSpeanaView.RespMode.FAST
+                  // Row 2: 1 (pin) | SPEED (glossy black center knob) | 2 (pin)
+                  btnSpd = CenterKnobBtnView(this, "SPEED").apply {
+                      contentDescription = "応答速度切替"
+                      setOnClickListener {
+                          speanaView.respMode = when (speanaView.respMode) {
+                              VfdSpeanaView.RespMode.FAST -> VfdSpeanaView.RespMode.MID
+                              VfdSpeanaView.RespMode.MID -> VfdSpeanaView.RespMode.SLOW
+                              VfdSpeanaView.RespMode.SLOW -> VfdSpeanaView.RespMode.FAST
+                          }
+                          prefs.edit().putString("resp_mode", speanaView.respMode.name).apply()
+                          showDsgOnSubLcd("SPEED", speanaView.respMode.label)
+                          updateUI()
                       }
-                      prefs.edit().putString("resp_mode", speanaView.respMode.name).apply()
-                      showDsgOnSubLcd("SPEED", speanaView.respMode.label)
-                      updateUI()
                   }
-                  btnP1 = RoundGreenConvexBtnView(this, "P1").apply {
+                  btnP1 = RoundGreenConvexBtnView(this, "1").apply {
+                      mode = RoundGreenConvexBtnView.PinMode.GREEN_ON
                       contentDescription = "遅延プリセット1（短押しで呼出／長押しで保存）"
                       setOnClickListener { applyDelayPreset(1, 0) }
                       setOnLongClickListener {
@@ -1657,7 +2041,8 @@ jobs:
                           true
                       }
                   }
-                  btnP2 = RoundGreenConvexBtnView(this, "P2").apply {
+                  btnP2 = RoundGreenConvexBtnView(this, "2").apply {
+                      mode = RoundGreenConvexBtnView.PinMode.GREEN_ON
                       contentDescription = "遅延プリセット2（短押しで呼出／長押しで保存）"
                       setOnClickListener { applyDelayPreset(2, 225) }
                       setOnLongClickListener {
@@ -1667,28 +2052,27 @@ jobs:
                   }
                   val rowSpd = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER
+                      gravity = Gravity.CENTER_VERTICAL
                   }
-                  rowSpd.addView(btnP1, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
-                      rightMargin = dp(18)
-                  })
-                  rowSpd.addView(btnSpd, LinearLayout.LayoutParams(dp(72), dp(28)))
-                  rowSpd.addView(btnP2, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
-                      leftMargin = dp(18)
-                  })
+                  rowSpd.addView(btnP1, LinearLayout.LayoutParams(dp(26), dp(26)))
+                  rowSpd.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                  rowSpd.addView(btnSpd, LinearLayout.LayoutParams(dp(74), dp(28)))
+                  rowSpd.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                  rowSpd.addView(btnP2, LinearLayout.LayoutParams(dp(26), dp(26)))
                   matte.addView(
                       rowSpd,
-                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)).apply {
-                          topMargin = dp(6)
+                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30)).apply {
+                          topMargin = dp(8)
+                          bottomMargin = dp(8)
                       }
                   )
 
-                  // Row 3: Gain
+                  // Row 3: GAIN (LEFT / RIGHT slender ivory wedges on sculpted pills)
                   val rowGain = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
                   }
-                  btnGainMinus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.MINUS).apply {
+                  btnGainMinus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.LEFT).apply {
                       contentDescription = "GAIN 減少"
                       setOnClickListener {
                           val ng = (((speanaView.gain - 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
@@ -1699,7 +2083,7 @@ jobs:
                       }
                   }
                   tvGain = makeReadout()
-                  btnGainPlus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.PLUS).apply {
+                  btnGainPlus = SlimArrowBtnView(this, SlimArrowBtnView.Symbol.RIGHT).apply {
                       contentDescription = "GAIN 増加"
                       setOnClickListener {
                           val ng = (((speanaView.gain + 0.2f) * 10f).roundToInt() / 10f).coerceIn(0.4f, 2.4f)
@@ -1709,15 +2093,10 @@ jobs:
                           updateUI()
                       }
                   }
-                  rowGain.addView(btnGainMinus, LinearLayout.LayoutParams(0, dp(28), 1f))
-                  rowGain.addView(tvGain, LinearLayout.LayoutParams(dp(58), dp(28)))
-                  rowGain.addView(btnGainPlus, LinearLayout.LayoutParams(0, dp(28), 1f))
-                  matte.addView(
-                      rowGain,
-                      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)).apply {
-                          topMargin = dp(6)
-                      }
-                  )
+                  rowGain.addView(btnGainMinus, LinearLayout.LayoutParams(0, dp(26), 1f))
+                  rowGain.addView(tvGain, LinearLayout.LayoutParams(dp(56), dp(26)))
+                  rowGain.addView(btnGainPlus, LinearLayout.LayoutParams(0, dp(26), 1f))
+                  matte.addView(rowGain)
 
                   wing.addView(matte, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
                       bottomMargin = dp(6)
@@ -1935,8 +2314,6 @@ jobs:
                       syncVolumeSlider()
 
                       tvDly.text = "DELAY"
-                      btnSpd.text = "SPEED"
-                      btnSpd.setTextColor(0xEFECE3CF.toInt())
                       tvGain.text = "GAIN"
 
                   }
@@ -1946,14 +2323,14 @@ jobs:
                   val ms = prefs.getInt("delay_preset_$slot", defaultMs).coerceIn(0, 600)
                   speanaView.delayMs = ms
                   prefs.edit().putInt("delay_ms", ms).apply()
-                  showDsgOnSubLcd("P$slot", "$ms ms")
+                  showDsgOnSubLcd("$slot", "$ms ms")
                   updateUI()
               }
 
               private fun saveDelayPreset(slot: Int) {
                   val ms = speanaView.delayMs.coerceIn(0, 600)
                   prefs.edit().putInt("delay_preset_$slot", ms).apply()
-                  showDsgOnSubLcd("SAVED P$slot", "$ms ms")
+                  showDsgOnSubLcd("SAVED $slot", "$ms ms")
               }
 
               private fun dp(v: Int): Int {

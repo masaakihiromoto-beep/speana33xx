@@ -925,9 +925,22 @@ jobs:
               private lateinit var artView: ImageView
               private lateinit var sleepOverlay: View
               private var sleepModeActive = false
-              private val sleepTimeoutMs = 5L * 60L * 1000L
+              private val dimDelayMs = 2L * 60L * 1000L
+              private val screenOffDelayMs = 5L * 60L * 1000L
+              private val enterDimStandbyRunnable = Runnable {
+                  if (!MediaTrackService.isPlaying && ::sleepOverlay.isInitialized) {
+                      sleepModeActive = true
+                      sleepOverlay.setBackgroundColor(0xD0000000.toInt())
+                      sleepOverlay.visibility = View.VISIBLE
+                      val lp = window.attributes
+                      lp.screenBrightness = 0.02f
+                      window.attributes = lp
+                      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  }
+              }
               private val enterScreenOffRunnable = Runnable {
-                  if (!MediaTrackService.isPlaying) {
+                  if (!MediaTrackService.isPlaying && ::sleepOverlay.isInitialized) {
+                      sleepModeActive = true
                       sleepOverlay.setBackgroundColor(0xFF000000.toInt())
                       sleepOverlay.visibility = View.VISIBLE
                       val lp = window.attributes
@@ -1217,6 +1230,7 @@ jobs:
               override fun onPause() {
                   MediaTrackService.onTrackChanged = null
                   MediaTrackService.onPlaybackChanged = null
+                  mainHandler.removeCallbacks(enterDimStandbyRunnable)
                   mainHandler.removeCallbacks(enterScreenOffRunnable)
                   speanaView.stopLoop()
                   try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
@@ -1288,28 +1302,20 @@ jobs:
                   if (playing) {
                       wakeFromSleep()
                   } else {
-                      enterStandbySleep()
+                      // Keep normal display for 2 minutes, dim standby at 2 min, screen off at 5 min
+                      scheduleSleepCountdown()
                   }
               }
 
-              private fun enterStandbySleep() {
-                  if (!::sleepOverlay.isInitialized) return
-                  sleepModeActive = true
-                  sleepOverlay.setBackgroundColor(0xD0000000.toInt())
-                  sleepOverlay.visibility = View.VISIBLE
-                  val lp = window.attributes
-                  lp.screenBrightness = 0.02f
-                  window.attributes = lp
-                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                  scheduleSleepCountdown()
-              }
-
               private fun scheduleSleepCountdown() {
+                  mainHandler.removeCallbacks(enterDimStandbyRunnable)
                   mainHandler.removeCallbacks(enterScreenOffRunnable)
-                  mainHandler.postDelayed(enterScreenOffRunnable, sleepTimeoutMs)
+                  mainHandler.postDelayed(enterDimStandbyRunnable, dimDelayMs)
+                  mainHandler.postDelayed(enterScreenOffRunnable, screenOffDelayMs)
               }
 
               private fun wakeFromSleep() {
+                  mainHandler.removeCallbacks(enterDimStandbyRunnable)
                   mainHandler.removeCallbacks(enterScreenOffRunnable)
                   sleepModeActive = false
                   if (::sleepOverlay.isInitialized) {

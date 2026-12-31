@@ -916,6 +916,110 @@ jobs:
               }
           }
 
+
+          class RoundGreenConvexBtnView(context: Context, label: String = "") : View(context) {
+              private var btnLabel = label
+              private var pressedDown = false
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  maskFilter = BlurMaskFilter(4f * context.resources.displayMetrics.density, BlurMaskFilter.Blur.NORMAL)
+              }
+              private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  textAlign = Paint.Align.CENTER
+                  typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+              }
+
+              init {
+                  isClickable = true
+                  setLayerType(LAYER_TYPE_SOFTWARE, null)
+              }
+
+              fun setLabel(text: String) {
+                  if (btnLabel != text) {
+                      btnLabel = text
+                      invalidate()
+                  }
+              }
+
+              override fun onTouchEvent(event: MotionEvent): Boolean {
+                  when (event.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> { pressedDown = true; invalidate() }
+                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { pressedDown = false; invalidate() }
+                  }
+                  return super.onTouchEvent(event)
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+                  val d = resources.displayMetrics.density
+                  val cx = w * 0.5f
+                  val cy = h * 0.5f
+                  val outerR = min(w, h) * 0.48f
+                  val btnR = outerR * 0.80f
+                  val offY = if (pressedDown) 1.0f * d else 0f
+
+                  // Recessed dark circular bezel socket
+                  paint.style = Paint.Style.FILL
+                  paint.shader = null
+                  paint.color = 0xFF040605.toInt()
+                  canvas.drawCircle(cx, cy, outerR, paint)
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = max(1f, 0.9f * d)
+                  paint.color = 0xFF28302B.toInt()
+                  canvas.drawCircle(cx, cy, outerR - 0.5f * d, paint)
+
+                  // Subtle outer green backlit halo
+                  glowPaint.style = Paint.Style.FILL
+                  glowPaint.color = if (pressedDown) 0xCC58FF48.toInt() else 0x8848E838.toInt()
+                  canvas.drawCircle(cx, cy + offY * 0.5f, btnR * 1.04f, glowPaint)
+
+                  // Convex translucent lime-green dome cap (3D radial shading)
+                  paint.style = Paint.Style.FILL
+                  paint.shader = android.graphics.RadialGradient(
+                      cx - btnR * 0.28f, cy + offY - btnR * 0.30f, btnR * 1.35f,
+                      intArrayOf(
+                          0xFFD4FF96.toInt(),
+                          0xFF6FE03A.toInt(),
+                          0xFF39A01A.toInt(),
+                          0xFF1D580B.toInt()
+                      ),
+                      floatArrayOf(0f, 0.36f, 0.78f, 1f),
+                      Shader.TileMode.CLAMP
+                  )
+                  canvas.drawCircle(cx, cy + offY, btnR, paint)
+                  paint.shader = null
+
+                  // Glossy upper-left specular dome highlight
+                  paint.color = 0x6EFFFFFF.toInt()
+                  canvas.drawOval(
+                      RectF(
+                          cx - btnR * 0.52f,
+                          cy + offY - btnR * 0.72f,
+                          cx + btnR * 0.20f,
+                          cy + offY - btnR * 0.26f
+                      ),
+                      paint
+                  )
+
+                  // Crisp dark lower rim edge
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = max(1f, 0.9f * d)
+                  paint.color = 0x9018420C.toInt()
+                  canvas.drawCircle(cx, cy + offY, btnR - 0.4f * d, paint)
+
+                  // Optional compact center label (e.g. P1/P2/P3 or CAL)
+                  if (btnLabel.isNotEmpty()) {
+                      textPaint.textSize = btnR * 0.72f
+                      textPaint.color = 0xE60B2405.toInt()
+                      val fm = textPaint.fontMetrics
+                      val ty = cy + offY - (fm.ascent + fm.descent) * 0.5f
+                      canvas.drawText(btnLabel, cx, ty, textPaint)
+                  }
+              }
+          }
+
           class MainActivity : AppCompatActivity() {
 
               enum class SourceMode { INT, DEMO }
@@ -974,6 +1078,8 @@ jobs:
               private lateinit var btnDlyPlus: SlimArrowBtnView
               private lateinit var tvDly: TextView
               private lateinit var btnSpd: Button
+              private lateinit var btnP1: RoundGreenConvexBtnView
+              private lateinit var btnP2: RoundGreenConvexBtnView
               private lateinit var btnGainMinus: SlimArrowBtnView
               private lateinit var btnGainPlus: SlimArrowBtnView
               private lateinit var tvGain: TextView
@@ -1543,11 +1649,33 @@ jobs:
                       showDsgOnSubLcd("SPEED", speanaView.respMode.label)
                       updateUI()
                   }
+                  btnP1 = RoundGreenConvexBtnView(this, "P1").apply {
+                      contentDescription = "遅延プリセット1（短押しで呼出／長押しで保存）"
+                      setOnClickListener { applyDelayPreset(1, 0) }
+                      setOnLongClickListener {
+                          saveDelayPreset(1)
+                          true
+                      }
+                  }
+                  btnP2 = RoundGreenConvexBtnView(this, "P2").apply {
+                      contentDescription = "遅延プリセット2（短押しで呼出／長押しで保存）"
+                      setOnClickListener { applyDelayPreset(2, 225) }
+                      setOnLongClickListener {
+                          saveDelayPreset(2)
+                          true
+                      }
+                  }
                   val rowSpd = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_HORIZONTAL
+                      gravity = Gravity.CENTER
                   }
+                  rowSpd.addView(btnP1, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                      rightMargin = dp(18)
+                  })
                   rowSpd.addView(btnSpd, LinearLayout.LayoutParams(dp(72), dp(28)))
+                  rowSpd.addView(btnP2, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                      leftMargin = dp(18)
+                  })
                   matte.addView(
                       rowSpd,
                       LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)).apply {
@@ -1812,6 +1940,20 @@ jobs:
                       tvGain.text = "GAIN"
 
                   }
+              }
+
+              private fun applyDelayPreset(slot: Int, defaultMs: Int) {
+                  val ms = prefs.getInt("delay_preset_$slot", defaultMs).coerceIn(0, 600)
+                  speanaView.delayMs = ms
+                  prefs.edit().putInt("delay_ms", ms).apply()
+                  showDsgOnSubLcd("P$slot", "$ms ms")
+                  updateUI()
+              }
+
+              private fun saveDelayPreset(slot: Int) {
+                  val ms = speanaView.delayMs.coerceIn(0, 600)
+                  prefs.edit().putInt("delay_preset_$slot", ms).apply()
+                  showDsgOnSubLcd("SAVED P$slot", "$ms ms")
               }
 
               private fun dp(v: Int): Int {

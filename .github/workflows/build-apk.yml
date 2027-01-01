@@ -736,11 +736,16 @@ jobs:
                           canvas.drawPath(arrowPath, paint)
                       }
                       Symbol.DOWN_TEXT, Symbol.UP_TEXT -> {
-                          val label = if (symbol == Symbol.DOWN_TEXT) "DOWN" else "UP"
-                          textPaint.textSize = min(9.8f * d, pillRect.height() * 0.46f)
-                          textPaint.letterSpacing = 0.05f
-                          val fm = textPaint.fontMetrics
-                          canvas.drawText(label, cx, cy - (fm.ascent + fm.descent) * 0.5f, textPaint)
+                          val halfLen = min(pillRect.width() * 0.16f, pillRect.height() * 0.25f)
+                          paint.style = Paint.Style.STROKE
+                          paint.strokeWidth = max(1.8f * d, pillRect.height() * 0.09f)
+                          paint.strokeCap = Paint.Cap.ROUND
+                          paint.color = 0xF2F2F5F0.toInt()
+                          canvas.drawLine(cx - halfLen, cy, cx + halfLen, cy, paint)
+                          if (symbol == Symbol.UP_TEXT) {
+                              canvas.drawLine(cx, cy - halfLen, cx, cy + halfLen, paint)
+                          }
+                          paint.style = Paint.Style.FILL
                       }
                   }
               }
@@ -1362,6 +1367,250 @@ jobs:
               }
           }
 
+          /**
+           * OLED sleep-mode soft-glow VFD clock overlay (HH : MM).
+           * Displays only the diffused central phosphor core + subtle cyan-green halo on pure black.
+           * Steady colon matching digit color (no blink). Drop -> pause -> rise animation on minute change.
+           */
+          class SleepClockOverlayView(context: Context) : View(context) {
+              private val cols = 14
+              private val rows = 14
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              var showClock = false
+                  set(value) {
+                      if (field != value) {
+                          field = value
+                          if (value) {
+                              syncTime(immediate = true)
+                              startTicker()
+                          } else {
+                              stopTicker()
+                          }
+                          invalidate()
+                      }
+                  }
+
+              private var dispHour = 0
+              private var dispMin = 0
+              private var pendingHour = 0
+              private var pendingMin = 0
+
+              // 0=idle, 1=drop, 2=pause, 3=rise
+              private var animPhase = 0
+              private var animStartMs = 0L
+              private var lastMinuteKey = -1
+
+              private val font3x9 = mapOf(
+                  '0' to arrayOf("111","101","101","101","101","101","101","101","111"),
+                  '1' to arrayOf("010","110","010","010","010","010","010","010","111"),
+                  '2' to arrayOf("111","001","001","001","111","100","100","100","111"),
+                  '3' to arrayOf("111","001","001","001","111","001","001","001","111"),
+                  '4' to arrayOf("101","101","101","101","111","001","001","001","001"),
+                  '5' to arrayOf("111","100","100","100","111","001","001","001","111"),
+                  '6' to arrayOf("111","100","100","100","111","101","101","101","111"),
+                  '7' to arrayOf("111","001","001","001","001","001","001","001","001"),
+                  '8' to arrayOf("111","101","101","101","111","101","101","101","111"),
+                  '9' to arrayOf("111","101","101","101","111","001","001","001","111")
+              )
+
+              private val tickHandler = Handler(Looper.getMainLooper())
+              private val tickRunnable = object : Runnable {
+                  override fun run() {
+                      if (!showClock) return
+                      syncTime(immediate = false)
+                      invalidate()
+                      val delay = if (animPhase != 0) 16L else 500L
+                      tickHandler.postDelayed(this, delay)
+                  }
+              }
+
+              private fun startTicker() {
+                  tickHandler.removeCallbacks(tickRunnable)
+                  tickHandler.post(tickRunnable)
+              }
+
+              private fun stopTicker() {
+                  tickHandler.removeCallbacks(tickRunnable)
+              }
+
+              private fun syncTime(immediate: Boolean) {
+                  val cal = java.util.Calendar.getInstance()
+                  val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
+                  val m = cal.get(java.util.Calendar.MINUTE)
+                  val key = h * 60 + m
+                  if (immediate || lastMinuteKey < 0) {
+                      dispHour = h
+                      dispMin = m
+                      pendingHour = h
+                      pendingMin = m
+                      lastMinuteKey = key
+                      animPhase = 0
+                  } else if (key != lastMinuteKey && animPhase == 0) {
+                      pendingHour = h
+                      pendingMin = m
+                      lastMinuteKey = key
+                      animPhase = 1
+                      animStartMs = android.os.SystemClock.uptimeMillis()
+                  }
+              }
+
+              private fun buildMask(h: Int, m: Int): Array<BooleanArray> {
+                  val mask = Array(cols) { BooleanArray(rows) }
+                  val str = String.format(java.util.Locale.US, "%02d%02d", h, m)
+                  val starts = intArrayOf(0, 3, 8, 11)
+                  val rowOff = 2
+                  for (d in 0 until 4) {
+                      val glyph = font3x9[str[d]] ?: continue
+                      val c0 = starts[d]
+                      for (r in 0 until 9) {
+                          val line = glyph[r]
+                          for (c in 0 until 3) {
+                              if (line[c] == '1') {
+                                  mask[c0 + c][rows - 1 - (rowOff + r)] = true
+                              }
+                          }
+                      }
+                  }
+                  return mask
+              }
+
+              private fun drawSoftGlow(canvas: Canvas, x: Float, y: Float, w: Float, h: Float, warm: Boolean = false) {
+                  val cx = x + w * 0.5f
+                  val cy = y + h * 0.5f
+                  val rx = w * 0.72f
+                  val ry = h * 0.85f
+                  canvas.save()
+                  canvas.translate(cx, cy)
+                  canvas.scale(rx, ry)
+                  val colors = if (warm) {
+                      intArrayOf(0xA6FFD8BC.toInt(), 0x48FF6E30.toInt(), 0x00000000)
+                  } else {
+                      intArrayOf(0xE0DAFFF6.toInt(), 0x8548E2CE.toInt(), 0x28189892.toInt(), 0x00000000)
+                  }
+                  val stops = if (warm) floatArrayOf(0f, 0.45f, 1f) else floatArrayOf(0f, 0.32f, 0.66f, 1f)
+                  paint.style = Paint.Style.FILL
+                  paint.shader = android.graphics.RadialGradient(0f, 0f, 1f, colors, stops, Shader.TileMode.CLAMP)
+                  canvas.drawCircle(0f, 0f, 1f, paint)
+                  paint.shader = null
+                  canvas.restore()
+              }
+
+              override fun onDetachedFromWindow() {
+                  stopTicker()
+                  super.onDetachedFromWindow()
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  // Always pure OLED black base
+                  canvas.drawColor(0xFF000000.toInt())
+                  if (!showClock) return
+
+                  val now = android.os.SystemClock.uptimeMillis()
+                  var animT = 0f
+                  if (animPhase == 1) {
+                      animT = ((now - animStartMs) / 520f).coerceIn(0f, 1f)
+                      if (animT >= 1f) {
+                          dispHour = pendingHour
+                          dispMin = pendingMin
+                          animPhase = 2
+                          animStartMs = now
+                          animT = 0f
+                      }
+                  } else if (animPhase == 2) {
+                      animT = ((now - animStartMs) / 140f).coerceIn(0f, 1f)
+                      if (animT >= 1f) {
+                          animPhase = 3
+                          animStartMs = now
+                          animT = 0f
+                      }
+                  } else if (animPhase == 3) {
+                      animT = ((now - animStartMs) / 580f).coerceIn(0f, 1f)
+                      if (animT >= 1f) {
+                          animPhase = 0
+                          animT = 0f
+                      }
+                  }
+
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+
+                  // Center clock harmoniously in landscape OLED
+                  val boxW = w * 0.68f
+                  val boxH = h * 0.66f
+                  val padX = (w - boxW) * 0.5f
+                  val padY = (h - boxH) * 0.5f
+                  val gapX = max(4f, boxW * 0.012f)
+                  val gapY = max(3f, boxH * 0.018f)
+                  val colW = (boxW - gapX * (cols - 1)) / cols
+                  val rowH = (boxH - gapY * (rows - 1)) / rows
+
+                  fun colX(c: Int): Float {
+                      var x = padX + c * (colW + gapX)
+                      if (c < 3) x -= gapX * 0.55f
+                      else if (c < 6) x -= gapX * 0.15f
+                      else if (c in 8..10) x += gapX * 0.15f
+                      else if (c >= 11) x += gapX * 0.55f
+                      return x
+                  }
+
+                  val mask = buildMask(dispHour, dispMin)
+                  for (c in 0 until cols) {
+                      val x = colX(c)
+                      val isColon = (c == 6 || c == 7)
+                      var dropShift = 0
+                      var sweepLimit = rows
+                      var waveRow = -1
+
+                      if (animPhase == 1) {
+                          val delay = kotlin.math.abs(c - 6.5f) * 0.035f
+                          val p = ((animT - delay) / 0.72f).coerceIn(0f, 1f)
+                          dropShift = (p * p * (rows + 1)).toInt()
+                          waveRow = max(0, rows - 1 - dropShift)
+                      } else if (animPhase == 2) {
+                          dropShift = rows + 2
+                      } else if (animPhase == 3) {
+                          val delay = kotlin.math.abs(c - 6.5f) * 0.03f
+                          val p = ((animT - delay) / 0.74f).coerceIn(0f, 1f)
+                          val eased = 1f - (1f - p) * (1f - p) * (1f - p)
+                          sweepLimit = (eased * (rows + 1)).toInt()
+                          waveRow = min(rows - 1, max(0, sweepLimit - 1))
+                      }
+
+                      for (r in 0 until rows) {
+                          val y = padY + (rows - 1 - r) * (rowH + gapY)
+                          if (isColon) {
+                              if (animPhase == 0 && c == 6 && (r == 8 || r == 4)) {
+                                  val cx = x + colW * 0.42f
+                                  val cw = colW * 1.16f + gapX
+                                  val ch = rowH * 2f + gapY
+                                  val cy = padY + (rows - 1 - (r + 1)) * (rowH + gapY)
+                                  drawSoftGlow(canvas, cx, cy, cw, ch, warm = false)
+                              }
+                              continue
+                          }
+
+                          var on = false
+                          var tip = false
+                          if (animPhase == 0) {
+                              on = mask[c][r]
+                          } else if (animPhase == 1) {
+                              val srcR = r + dropShift
+                              if (srcR in 0 until rows && mask[c][srcR]) on = true
+                              if (r == waveRow && dropShift in 1 until rows) tip = true
+                          } else if (animPhase == 3) {
+                              if (r < sweepLimit && mask[c][r]) on = true
+                              if (r == waveRow && sweepLimit in 1..rows) tip = true
+                          }
+
+                          if (tip && !on) drawSoftGlow(canvas, x, y, colW, rowH, warm = true)
+                          else if (on) drawSoftGlow(canvas, x, y, colW, rowH, warm = false)
+                      }
+                  }
+              }
+          }
+
           class MainActivity : AppCompatActivity() {
 
               enum class SourceMode { INT, DEMO }
@@ -1369,14 +1618,14 @@ jobs:
               private lateinit var prefs: SharedPreferences
               private lateinit var speanaView: VfdSpeanaView
               private lateinit var artView: ImageView
-              private lateinit var sleepOverlay: View
+              private lateinit var sleepOverlay: SleepClockOverlayView
               private var sleepModeActive = false
               private val dimDelayMs = 2L * 60L * 1000L
               private val screenOffDelayMs = 5L * 60L * 1000L
               private val enterDimStandbyRunnable = Runnable {
                   if (!MediaTrackService.isPlaying && ::sleepOverlay.isInitialized) {
                       sleepModeActive = true
-                      sleepOverlay.setBackgroundColor(0xD0000000.toInt())
+                      sleepOverlay.showClock = true
                       sleepOverlay.visibility = View.VISIBLE
                       val lp = window.attributes
                       lp.screenBrightness = 0.02f
@@ -1387,7 +1636,7 @@ jobs:
               private val enterScreenOffRunnable = Runnable {
                   if (!MediaTrackService.isPlaying && ::sleepOverlay.isInitialized) {
                       sleepModeActive = true
-                      sleepOverlay.setBackgroundColor(0xFF000000.toInt())
+                      sleepOverlay.showClock = false
                       sleepOverlay.visibility = View.VISIBLE
                       val lp = window.attributes
                       lp.screenBrightness = 0.0f
@@ -1618,7 +1867,7 @@ jobs:
                       LinearLayout.LayoutParams(dp(224), LinearLayout.LayoutParams.MATCH_PARENT)
                   )
 
-                  sleepOverlay = View(this).apply {
+                  sleepOverlay = SleepClockOverlayView(this).apply {
                       setBackgroundColor(0xD0000000.toInt())
                       visibility = View.GONE
                       isClickable = true
@@ -1770,6 +2019,7 @@ jobs:
                   mainHandler.removeCallbacks(enterScreenOffRunnable)
                   sleepModeActive = false
                   if (::sleepOverlay.isInitialized) {
+                      sleepOverlay.showClock = false
                       sleepOverlay.visibility = View.GONE
                   }
                   val lp = window.attributes

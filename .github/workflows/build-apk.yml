@@ -1843,12 +1843,21 @@ jobs:
                                       if (mag > peakMag) peakMag = mag
                                   }
                                   sumEnergy += peakMag
-                                  val dbNorm = (20.0 * log10(max(1.0, peakMag.toDouble())) / 42.0).toFloat()
-                                  val tilt = 0.78f + (b.toFloat() / (bandCount - 1)) * 0.48f
-                                  fftTargets[b] = (dbNorm * tilt).coerceIn(0f, 1f)
+                                  // Per-band noise gate: suppress faint quantization noise / hiss
+                                  if (peakMag < 4.5f) {
+                                      fftTargets[b] = 0f
+                                  } else {
+                                      val dbAboveFloor = (20.0 * log10(peakMag.toDouble()) - 13.0) / 31.0
+                                      val tilt = 0.80f + (b.toFloat() / (bandCount - 1)) * 0.44f
+                                      val v = (dbAboveFloor.toFloat() * tilt).coerceIn(0f, 1f)
+                                      fftTargets[b] = if (v < 0.06f) 0f else v
+                                  }
                               }
 
-                              if (sumEnergy > 8f) {
+                              // Global silence gate: keep bars completely still during silence / breaks
+                              if (sumEnergy < 18f) {
+                                  for (b in 0 until bandCount) fftTargets[b] = 0f
+                              } else {
                                   lastIntSignalTime = System.currentTimeMillis()
                               }
                               val alive = (System.currentTimeMillis() - lastIntSignalTime) < 1500L
@@ -2698,12 +2707,16 @@ jobs:
                   }
 
                   val resp = respMode
+                  var allSilent = !demoMode
                   for (i in 0 until bandCount) {
                       targets[i] = targets[i].coerceIn(0f, 1f)
+                      if (targets[i] > 0.01f) allSilent = false
                       if (targets[i] > barLevels[i]) {
                           barLevels[i] += (targets[i] - barLevels[i]) * min(1f, dt * resp.attack)
                       } else {
-                          barLevels[i] = max(0f, barLevels[i] - dt * resp.fall)
+                          val dropMult = if (targets[i] <= 0.01f) 2.6f else 1.0f
+                          barLevels[i] = max(0f, barLevels[i] - dt * resp.fall * dropMult)
+                          if (targets[i] <= 0.01f && barLevels[i] < 0.03f) barLevels[i] = 0f
                       }
                       if (barLevels[i] >= peakLevels[i]) {
                           peakLevels[i] = barLevels[i]
@@ -2735,8 +2748,8 @@ jobs:
                           for (s in 0 until rowsHalf) {
                               val isPeak = peakHold && s == pk && pk >= lit
                               val on = s < lit || isPeak
-                              glowUp[i][s] = stepGlow(glowUp[i][s], on, dt, resp)
-                              glowDn[i][s] = stepGlow(glowDn[i][s], on, dt, resp)
+                              glowUp[i][s] = stepGlow(glowUp[i][s], on, dt, resp, allSilent || targets[i] <= 0.01f)
+                              glowDn[i][s] = stepGlow(glowDn[i][s], on, dt, resp, allSilent || targets[i] <= 0.01f)
                               val yUp = midY - centerGap / 2f - (s + 1) * segH - s * gapY
                               val yDn = midY + centerGap / 2f + s * (segH + gapY)
                               val isHot = isPeak || (s == rowsHalf - 1)
@@ -2758,7 +2771,7 @@ jobs:
                           for (s in 0 until segCount) {
                               val isPeak = peakHold && s == pk && pk >= lit
                               val on = (if (dotOnly) (s == lit - 1 && lit > 0) else (s < lit)) || isPeak
-                              glowSingle[i][s] = stepGlow(glowSingle[i][s], on, dt, resp)
+                              glowSingle[i][s] = stepGlow(glowSingle[i][s], on, dt, resp, allSilent || targets[i] <= 0.01f)
                               val y = padTop + innerH - (s + 1) * segH - s * gapY
                               val isHot = isPeak || (s >= segCount - 2)
                               blit(canvas, x, y, glowSingle[i][s], aging[i][s], flicker, isHot)
@@ -2898,8 +2911,9 @@ jobs:
                   return super.onTouchEvent(event)
               }
 
-              private fun stepGlow(cur: Float, on: Boolean, dt: Float, resp: RespMode): Float {
-                  return if (on) min(1f, cur + dt * resp.glowUpRate) else max(0f, cur - dt * resp.glowDnRate)
+              private fun stepGlow(cur: Float, on: Boolean, dt: Float, resp: RespMode, fastDrop: Boolean = false): Float {
+                  val dnRate = if (fastDrop) resp.glowDnRate * 2.2f else resp.glowDnRate
+                  return if (on) min(1f, cur + dt * resp.glowUpRate) else max(0f, cur - dt * dnRate)
               }
 
               private fun blit(c: Canvas, x: Float, y: Float, level: Float, ag: Float, fl: Float, isOrange: Boolean) {
